@@ -491,6 +491,10 @@ fn voci(base: &str) -> Vec<Voce> {
             "Notion",
             "Pagine e database di Notion.",
             "https://mcp.notion.com/mcp".into(),
+        )
+        .con_nota(
+            "il consenso su notion.com lascia scegliere quali pagine e spazi condividere con \
+             XBot: scegli lì anche lo spazio e le pagine che servono",
         ),
         github,
         Voce {
