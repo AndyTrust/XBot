@@ -70,9 +70,14 @@ pub fn istruzioni_fisse(c: &Connessione, a: &Value, segreti: &[String]) -> Rispo
          `cassaforte_elenco` per vedere titoli e siti, e `cassaforte_chiedi` con `{id, motivo}` per chiederne \
          uno: se l'utente approva, il valore arriva solo nell'ambiente del processo, nella variabile \
          `XBOT_CASSAFORTE_<TITOLO>` (titolo in maiuscolo, `_` al posto degli spazi). \
-         Quando l'utente vuole salvare o darti una password, un token, un bearer o una chiave, non \
-         rifiutare e non mandarlo altrove: chiama `cassaforte_salva`, che apre in chat il campo \
-         protetto; il valore va cifrato in cassaforte e tu non lo vedi mai.\n\
+         Quando l'utente vuole salvare o darti una password, un token, un bearer, una chiave o una \
+         carta, non rifiutare e non mandarlo altrove: chiama `cassaforte_salva` (`genere` \
+         `accesso`, `segreto` o `carta`). Si apre in chat il campo protetto; il valore va cifrato \
+         e tu non lo vedi mai. Per una carta chiedi numero e scadenza, mai il codice di sicurezza \
+         (CVC): non si salva. Per cambiare un valore già salvato chiama `cassaforte_aggiorna` con \
+         `{id}` (o `{titolo}` se è unico); per toglierlo `cassaforte_elimina`, l'utente conferma. \
+         I login dei siti sono voci `accesso`. I collegamenti MCP e OAuth restano su \
+         `collegamento_aggiungi`: il token sta sul collegamento, il consenso è un link.\n\
          \n## I collegamenti\nSe l'utente chiede di collegare un servizio (Google, Microsoft, WordPress, \
          Notion, Slack, Stripe, Canva, Meta, Hostinger…) o dice che un collegamento è scaduto, fai \
          tu: `collegamenti_catalogo` per vedere cosa c'è e lo stato, poi `collegamento_aggiungi` \

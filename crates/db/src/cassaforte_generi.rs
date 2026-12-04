@@ -14,6 +14,8 @@ const MAX_TESTO: usize = 10_000;
 fn chiavi(genere: GenereCassaforte) -> (&'static [&'static str], &'static [&'static str]) {
     match genere {
         GenereCassaforte::Accesso => (&["utente"], &["password", "pin", "passphrase", "note"]),
+        // Niente CVC/CVV: non si salva mai, nemmeno cifrato (non serve a un addebito futuro,
+        // solo a uno nel momento in cui lo si legge, ed è lì che va chiesto all'utente).
         GenereCassaforte::Carta => (
             &[
                 "brand",
@@ -23,7 +25,7 @@ fn chiavi(genere: GenereCassaforte) -> (&'static [&'static str], &'static [&'sta
                 "intestatario",
                 "nome_breve",
             ],
-            &["numero", "cvc", "indirizzo"],
+            &["numero", "indirizzo"],
         ),
         GenereCassaforte::Contatto => (&["nome", "email", "telefono", "indirizzo"], &[]),
         GenereCassaforte::Segreto => (&["variabile", "descrizione"], &["valore"]),
@@ -56,10 +58,6 @@ fn pulisci(m: &Map<String, Value>, ammesse: &[&str], dove: &str) -> Risposta<Map
         }
     }
     Ok(fuori)
-}
-
-fn testo<'a>(m: &'a Map<String, Value>, k: &str) -> Option<&'a str> {
-    m.get(k).and_then(Value::as_str).map(str::trim)
 }
 
 fn richiedi_testo(m: &Map<String, Value>, k: &str, dove: &str) -> Risposta<String> {
@@ -160,14 +158,6 @@ fn carta(rif: &mut Map<String, Value>, cam: &mut Map<String, Value>) -> Risposta
         return Err(Errore::nuovo(
             Codice::CartaNonValida,
             "il numero della carta non supera il controllo di Luhn",
-        ));
-    }
-    if let Some(cvc) = testo(cam, "cvc")
-        && !(cvc.len() == 3 || cvc.len() == 4)
-    {
-        return Err(Errore::nuovo(
-            Codice::CartaNonValida,
-            "il CVC vuole 3 o 4 cifre",
         ));
     }
     rif.insert("brand".into(), Value::from(marca(&numero)));
@@ -271,7 +261,7 @@ mod test {
         let (rif, cam) = normalizza(
             GenereCassaforte::Carta,
             &m(json!({"brand": "finta", "exp_month": "7", "exp_year": 29, "intestatario": "Mario"})),
-            &m(json!({"numero": "4111 1111-1111 1111", "cvc": "123"})),
+            &m(json!({"numero": "4111 1111-1111 1111"})),
         )
         .unwrap();
         assert_eq!(rif["brand"], "visa");
@@ -286,6 +276,20 @@ mod test {
         )
         .unwrap_err();
         assert_eq!(e.codice, Codice::CartaNonValida);
+    }
+
+    /// Il CVC/CVV non si salva mai: un campo rifiutato, non un errore «carta non valida» che
+    /// potrebbe far credere a chi chiama che basti toglierlo e tutto il resto passi lo stesso.
+    #[test]
+    fn carta_rifiuta_il_cvc() {
+        let e = normalizza(
+            GenereCassaforte::Carta,
+            &Map::new(),
+            &m(json!({"numero": "4111111111111111", "cvc": "123"})),
+        )
+        .unwrap_err();
+        assert_eq!(e.codice, Codice::RichiestaNonValida);
+        assert!(e.testo.contains("cvc"), "{}", e.testo);
     }
 
     #[test]

@@ -12,6 +12,7 @@ import { foglioImporta, foglioVoce, NOMI_GENERE } from './cassaforte-moduli.js';
 
 const SCHEDE = [['', 'Tutti'], ['accesso', 'Accessi'], ['carta', 'Carte'], ['contatto', 'Contatti'], ['segreto', 'Segreti']];
 const ICONE = { accesso: 'lucchetto', carta: 'carta', contatto: 'persona', segreto: 'chiave' };
+// `cvc` resta solo per le carte salvate prima: una modifica della voce lo toglie.
 const NOMI_CAMPI = { password: 'Password', pin: 'PIN', passphrase: 'Passphrase', note: 'Note', numero: 'Numero', cvc: 'Codice', indirizzo: 'Indirizzo', valore: 'Valore' };
 let scheda = '';
 let cerca = '';

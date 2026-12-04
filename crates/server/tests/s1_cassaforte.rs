@@ -86,17 +86,24 @@ async fn giro_accesso_carta_contatto_segreto() {
         .await;
     assert_eq!(v["usi"][0]["azione"], "riferimento");
 
-    // Carta: Luhn e brand/last4 dal server.
+    // Carta: Luhn e brand/last4 dal server; il CVC/CVV non si salva mai, nemmeno cifrato.
     let carta = json!({"genere": "carta", "titolo": "Visa", "riferimento": {"exp_month": 7, "exp_year": 2029},
-        "campi": {"numero": "4111 1111 1111 1111", "cvc": "123"}});
+        "campi": {"numero": "4111 1111 1111 1111"}});
     let (s, v, _) = p
         .chiama("POST", "/api/v1/cassaforte", Some(carta), Some(&c))
         .await;
     assert_eq!(s, StatusCode::OK, "{v}");
+    let id_carta = v["id"].as_str().unwrap().to_string();
+    let con_cvc = json!({"genere": "carta", "titolo": "Visa con CVC",
+        "campi": {"numero": "4111111111111111", "cvc": "123"}});
+    let (s, v, _) = p
+        .chiama("POST", "/api/v1/cassaforte", Some(con_cvc), Some(&c))
+        .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{v}");
     let (_, v, _) = p
         .chiama(
             "GET",
-            &format!("/api/v1/cassaforte/{}", v["id"].as_str().unwrap()),
+            &format!("/api/v1/cassaforte/{id_carta}"),
             None,
             Some(&c),
         )

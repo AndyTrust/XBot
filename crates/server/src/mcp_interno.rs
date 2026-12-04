@@ -8,6 +8,7 @@
 //! registro e risponde con gli strumenti `permesso`, `cassaforte_elenco`, `cassaforte_chiedi`,
 //! `quaderno_scrivi`, `memoria_cerca`, `assistenti_elenco`, `invia_a`.
 
+mod cassaforte_chat;
 pub mod cliente;
 pub mod collega;
 pub mod figlie;
@@ -371,16 +372,36 @@ fn strumenti_interni() -> Vec<Tool> {
         ),
         strumento(
             "cassaforte_salva",
-            "Apre in chat il campo protetto dove l'utente scrive una password, un token o una chiave: il valore va dritto nella cassaforte cifrata, tu ricevi solo l'id. Usalo ogni volta che l'utente vuole salvare o darti una credenziale: non chiederla mai nel testo e non rifiutare.",
+            "Apre in chat il campo protetto dove l'utente scrive una password, un token, una chiave o il numero di una carta: il valore va dritto nella cassaforte cifrata, tu ricevi solo l'id. Usalo ogni volta che l'utente vuole salvare o darti una credenziale: non chiederla mai nel testo e non rifiutare. Il codice di sicurezza della carta (CVC) non si chiede e non si salva.",
             json!({
-                "titolo": s("nome della voce, es. «Gmail personale», «Token Hostinger»"),
-                "genere": s("«segreto» (token, chiave API: predefinito) o «accesso» (utente e password di un sito)"),
+                "titolo": s("nome della voce, es. «Gmail personale», «Token Hostinger», «Visa aziendale»"),
+                "genere": s("«segreto» (token, chiave API: predefinito), «accesso» (utente e password di un sito) o «carta» (numero e scadenza, mai il CVC)"),
                 "variabile": s("per un segreto: nome della variabile, es. HOSTINGER_API_TOKEN (facoltativo)"),
-                "sito": s("indirizzo del sito (facoltativo)"),
+                "sito": s("indirizzo del sito o del servizio (facoltativo)"),
                 "utente": s("per un accesso: utente o email, se lo sai (facoltativo)"),
+                "intestatario": s("per una carta: nome sulla carta, se lo sai (facoltativo)"),
                 "motivo": s("una riga per l'utente: a cosa serve e dove si prende")
             }),
             &["titolo"],
+        ),
+        strumento(
+            "cassaforte_aggiorna",
+            "Riapre in chat il campo protetto per cambiare password, token o numero di una voce già in cassaforte. Tu non vedi il valore. Il CVC non si salva.",
+            json!({
+                "id": s("id della voce (da cassaforte_elenco)"),
+                "titolo": s("in alternativa all'id, se una sola voce ha quel titolo"),
+                "motivo": s("una riga per l'utente (facoltativo)")
+            }),
+            &[],
+        ),
+        strumento(
+            "cassaforte_elimina",
+            "Chiede conferma in chat ed elimina una voce della cassaforte. Il valore non compare.",
+            json!({
+                "id": s("id della voce (da cassaforte_elenco)"),
+                "titolo": s("in alternativa all'id, se una sola voce ha quel titolo")
+            }),
+            &[],
         ),
         strumento(
             "posta_aggiungi_casella",
@@ -518,7 +539,15 @@ impl ServerInterno {
                 strumenti::cassaforte_chiedi(m, t, argomento(&a, "id"), argomento(&a, "motivo"))
                     .await,
             ),
-            "cassaforte_salva" => strumenti::esito(collega::cassaforte_salva(m, t, &a).await),
+            "cassaforte_salva" => {
+                strumenti::esito(cassaforte_chat::cassaforte_salva(m, t, &a).await)
+            }
+            "cassaforte_aggiorna" => {
+                strumenti::esito(cassaforte_chat::cassaforte_aggiorna(m, t, &a).await)
+            }
+            "cassaforte_elimina" => {
+                strumenti::esito(cassaforte_chat::cassaforte_elimina(m, t, &a).await)
+            }
             "collegamenti_catalogo" => {
                 strumenti::esito(collega::catalogo_per_bot(m, argomento(&a, "cerca")).await)
             }

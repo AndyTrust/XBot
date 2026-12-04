@@ -120,6 +120,13 @@ fn campi_in_chiaro(conn: &Connection, chiave: &Chiave, id: &str) -> Risposta<Map
     }
 }
 
+/// Il CVC/CVV non resta nei campi, nemmeno se era già cifrato in una carta vecchia.
+fn togli_cvc(campi: &mut Map<String, Value>) -> bool {
+    let a = campi.remove("cvc").is_some();
+    let b = campi.remove("cvv").is_some();
+    a || b
+}
+
 fn unisci(base: &mut Map<String, Value>, nuovi: &Map<String, Value>) {
     for (k, v) in nuovi {
         if v.is_null() {
@@ -155,11 +162,29 @@ pub fn aggiorna(conn: &Connection, chiave: &Chiave, id: &str, d: &DatiVoce) -> R
             )
             .db()?;
         }
-        if d.riferimento.is_some() || d.campi.is_some() {
+        // Una carta salvata quando il CVC era ammesso lo perde al primo aggiornamento,
+        // anche se si cambia solo il titolo: da qui non si riscrive più.
+        let tocca = d.riferimento.is_some() || d.campi.is_some();
+        let mut campi_letti = if tocca || genere == GenereCassaforte::Carta {
+            Some(campi_in_chiaro(conn, chiave, id)?)
+        } else {
+            None
+        };
+        let cvc_tolto = campi_letti
+            .as_mut()
+            .is_some_and(|c| genere == GenereCassaforte::Carta && togli_cvc(c));
+        if tocca || cvc_tolto {
+            let Some(mut campi) = campi_letti else {
+                return Err(Errore::interno("campi della voce assenti"));
+            };
             let mut rif = attuale.riferimento.as_object().cloned().unwrap_or_default();
-            unisci(&mut rif, &d.riferimento.clone().unwrap_or_default());
-            let mut campi = campi_in_chiaro(conn, chiave, id)?;
-            unisci(&mut campi, &d.campi.clone().unwrap_or_default());
+            if tocca {
+                unisci(&mut rif, &d.riferimento.clone().unwrap_or_default());
+                unisci(&mut campi, &d.campi.clone().unwrap_or_default());
+                if genere == GenereCassaforte::Carta {
+                    togli_cvc(&mut campi);
+                }
+            }
             let (rif, campi) = normalizza(genere, &rif, &campi)?;
             let cifrati = cassaforte::cifra(chiave, id, serializza(&campi).esponi().as_bytes())?;
             conn.execute(
@@ -463,6 +488,38 @@ mod test {
                 nome_variabile("Prova", &json!({"variabile": "PROVA_PARITA_KEY"})),
                 "PROVA_PARITA_KEY"
             );
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    /// Una carta scritta quando il CVC si cifrava: al primo aggiornamento il codice sparisce
+    /// e il numero resta.
+    #[test]
+    fn aggiorna_toglie_il_cvc_gia_cifrato() {
+        let db = crate::db_prova();
+        let k = Chiave::da_byte([9u8; 32]);
+        db.con(|c| {
+            let id = cassaforte::inserisci_voce(
+                c,
+                &k,
+                &NuovaVoce {
+                    genere: GenereCassaforte::Carta,
+                    titolo: "Vecchia".into(),
+                    siti: vec![],
+                    riferimento: json!({
+                        "brand": "visa", "last4": "1111", "exp_month": 7, "exp_year": 2029
+                    }),
+                    campi: SegretoTesto::nuovo(r#"{"numero":"4111111111111111","cvc":"123"}"#),
+                    origine: None,
+                },
+            )?;
+            aggiorna(c, &k, &id, &dati(json!({"titolo": "Vecchia rinominata"})))?;
+            let vista = leggi(c, &id)?;
+            assert_eq!(vista["titolo"], "Vecchia rinominata");
+            let r = rivela(c, &k, &id)?;
+            assert_eq!(r["campi"]["numero"], "4111111111111111");
+            assert!(r["campi"].get("cvc").is_none(), "{r}");
             Ok(())
         })
         .unwrap();
