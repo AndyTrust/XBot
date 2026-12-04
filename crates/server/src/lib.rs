@@ -15,6 +15,7 @@ pub mod cliente;
 pub mod config;
 pub mod errore_http;
 pub mod limite;
+pub mod memoria;
 pub mod motore;
 pub mod registro;
 pub mod rotte;

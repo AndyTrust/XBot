@@ -403,7 +403,7 @@ pub async fn leggi_memoria(m: &Stato, assistente_id: Option<&str>, percorso: &st
         .await
         .ok_or("nessuna cartella di memoria impostata")?;
     let file = if percorso.trim().is_empty() {
-        ingresso.unwrap_or_else(|| radice.join("Memoria.md"))
+        ingresso.unwrap_or_else(|| crate::memoria::nota_predefinita(&radice))
     } else {
         radice.join(percorso.trim_start_matches('/'))
     };
