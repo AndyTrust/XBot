@@ -65,13 +65,11 @@ export function foglioVoce(genere, voce = null, extra = {}, dopo = () => {}) {
     corpo = [
       campoSegreto('Numero della carta', 'numero', { placeholder: mod ? `•••• ${rif.last4 || ''} (${ph})` : '', required: !mod, autocomplete: 'off' }, true),
       campo('Scadenza (MM/AA)', { name: 'scadenza', valore: rif.exp_month ? `${String(rif.exp_month).padStart(2, '0')}/${String(rif.exp_year).slice(-2)}` : '', placeholder: '12/27', required: true, inputmode: 'numeric' }),
-      campoSegreto('Codice (facoltativo)', 'cvc', { placeholder: ph }),
-      togli('cvc', 'il codice', mod),
       campo('Intestatario', { name: 'intestatario', valore: rif.intestatario || '', autocomplete: 'off' }),
       campo('Nome breve', { name: 'nome_breve', valore: rif.nome_breve || voce?.titolo || '', placeholder: 'es. Visa aziendale' }),
       campo('Indirizzo di fatturazione', { name: 'indirizzo', rows: 2, spellcheck: 'false', placeholder: mod ? ph : '' }, true),
       togli('indirizzo', 'l\'indirizzo', mod),
-      nota('Il bot riceve numero e codice della carta solo dopo il tuo sì in chat, una volta per uso.'),
+      nota('Il numero resta cifrato. Il codice di sicurezza (CVC) non si salva: va chiesto solo al momento del pagamento.'),
     ];
   } else if (genere === 'contatto') {
     const ind = rif.indirizzo || {};
@@ -131,7 +129,7 @@ function datiDa(genere, v, modulo, mod) {
     const [mm, aa] = (v.scadenza || '').split('/');
     const mese = Number(mm);
     if (!(mese >= 1 && mese <= 12)) throw new Error('La scadenza vuole il mese fra 01 e 12.');
-    metti('numero', numero); metti('cvc', v.cvc); metti('indirizzo', v.indirizzo);
+    metti('numero', numero); metti('indirizzo', v.indirizzo);
     const nome = v.nome_breve.trim();
     return { genere, titolo: nome || `Carta •••• ${numero.slice(-4)}`, siti: [], campi,
       riferimento: { exp_month: mese, exp_year: 2000 + Number(aa), intestatario: v.intestatario.trim(), nome_breve: nome } };

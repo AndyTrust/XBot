@@ -1,7 +1,8 @@
 //! I collegamenti e i segreti dalla chat (2026-10-25): il bot prepara tutto, l'utente scrive
 //! token e password solo nel campo protetto che si apre in chat, oppure apre il link del consenso.
 //! Nessun valore torna al bot né resta nella riga della richiesta.
-//! `collegamenti_catalogo`, `collegamento_aggiungi`, `cassaforte_salva`.
+//! `collegamenti_catalogo`, `collegamento_aggiungi`. La cassaforte in chat sta in
+//! `cassaforte_chat`.
 
 use serde_json::{Map, Value, json};
 use xbot_core::{GenereCassaforte, Risposta, TipoRichiesta};
@@ -117,7 +118,7 @@ async fn chiedi_campi(
 
 /// Come `chiedi_campi`; con `ambito_scegli` il box fa scegliere «solo questo assistente» o «tutti»
 /// (torna in `valori.ambito`).
-async fn chiedi_campi_con(
+pub(super) async fn chiedi_campi_con(
     m: &Stato,
     t: &TurnoMcp,
     titolo: &str,
@@ -370,159 +371,6 @@ pub async fn aggiungi(m: &Stato, t: &TurnoMcp, a: &Map<String, Value>) -> Esito 
         );
     }
     Ok(fatto.join("\n"))
-}
-
-fn variabile_ok(v: &str) -> bool {
-    xbot_db::cassaforte_generi::variabile_valida(v)
-        && !xbot_db::cassaforte_generi::variabile_vietata(v)
-}
-
-/// `cassaforte_salva`: l'utente scrive il valore nel campo protetto in chat e va dritto in
-/// cassaforte. Al bot torna solo l'id della voce.
-pub async fn cassaforte_salva(m: &Stato, t: &TurnoMcp, a: &Map<String, Value>) -> Esito {
-    let k = m.servizi.chiave().map_err(|e| e.testo)?;
-    let titolo = arg(a, "titolo");
-    if titolo.is_empty() {
-        return Err("serve il titolo della voce (es. «Gmail personale», «Token Hostinger»)".into());
-    }
-    let accesso = arg(a, "genere") == "accesso";
-    let variabile = if accesso {
-        String::new()
-    } else {
-        let v = arg(a, "variabile");
-        if v.is_empty() {
-            xbot_db::cassaforte_voci::nome_variabile(titolo, &Value::Null)
-                .trim_start_matches("XBOT_CASSAFORTE_")
-                .to_string()
-        } else {
-            v.to_uppercase()
-        }
-    };
-    // Il nome si controlla PRIMA di aprire il box: un nome riservato (XBOT_*, PATH, CLAUDE_*…) o
-    // non valido diventa SEGRETO_<nome>, così il valore che l'utente scrive non va perso.
-    let variabile = if accesso || variabile_ok(&variabile) {
-        variabile
-    } else {
-        let pulito: String = variabile
-            .chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() {
-                    c.to_ascii_uppercase()
-                } else {
-                    '_'
-                }
-            })
-            .collect();
-        let altro = format!("SEGRETO_{}", pulito.trim_matches('_'));
-        if variabile_ok(&altro) {
-            altro
-        } else {
-            "SEGRETO".into()
-        }
-    };
-    let sito = arg(a, "sito");
-    let mut campi = Vec::new();
-    if accesso {
-        campi.push(
-            json!({ "nome": "utente", "etichetta": "Utente o email", "tipo": "testo",
-            "obbligatorio": false, "valore": arg(a, "utente") }),
-        );
-    }
-    campi.push(json!({ "nome": "valore",
-        "etichetta": if accesso { "Password" } else { "Valore" },
-        "tipo": "segreto", "obbligatorio": true }));
-    let motivo = arg(a, "motivo");
-    let aiuto = (!motivo.is_empty()).then(|| motivo.to_string());
-    let mut v = chiedi_campi_con(
-        m,
-        t,
-        &format!("Salva in cassaforte «{titolo}»"),
-        aiuto,
-        campi,
-        !accesso,
-    )
-    .await?;
-    let per_tutti = v
-        .remove("ambito")
-        .and_then(|x| x.as_str().map(str::to_string))
-        == Some("tutti".to_string());
-    let valore = v
-        .remove("valore")
-        .and_then(|x| x.as_str().map(str::to_string))
-        .unwrap_or_default();
-    let utente = v
-        .remove("utente")
-        .and_then(|x| x.as_str().map(str::to_string))
-        .filter(|u| !u.trim().is_empty())
-        .unwrap_or_else(|| arg(a, "utente").to_string());
-    let (genere, rif, cam) = if accesso {
-        let mut r = Map::new();
-        if !utente.is_empty() {
-            r.insert("utente".into(), Value::from(utente));
-        }
-        (
-            GenereCassaforte::Accesso,
-            r,
-            json!({ "password": valore })
-                .as_object()
-                .cloned()
-                .unwrap_or_default(),
-        )
-    } else {
-        (
-            GenereCassaforte::Segreto,
-            json!({ "variabile": variabile, "descrizione": motivo })
-                .as_object()
-                .cloned()
-                .unwrap_or_default(),
-            json!({ "valore": valore })
-                .as_object()
-                .cloned()
-                .unwrap_or_default(),
-        )
-    };
-    // Un segreto arriva come variabile d'ambiente agli assistenti scelti, sul Mac e sulla VPS.
-    let assistenti = if accesso {
-        None
-    } else if per_tutti {
-        let tutti = da(m.db.esegui(|c| xbot_db::assistenti::elenca(c, false)).await)?;
-        Some(
-            tutti
-                .iter()
-                .filter_map(|x| x["id"].as_str().map(str::to_string))
-                .collect(),
-        )
-    } else {
-        Some(vec![t.assistente_id.clone()])
-    };
-    let d = DatiVoce {
-        genere: Some(genere),
-        titolo: Some(titolo.to_string()),
-        siti: (!sito.is_empty()).then(|| vec![sito.to_string()]),
-        riferimento: Some(rif),
-        campi: Some(cam),
-        assistenti,
-        origine: Some("chat".into()),
-    };
-    let id = da(m.db.esegui(move |c| cassaforte_voci::crea(c, &k, &d)).await)?;
-    tracing::info!(voce = %id, "cassaforte: voce salvata dalla chat");
-    Ok(format!(
-        "Salvato in cassaforte: voce {id} «{titolo}».{dove} Il valore non lo vedi. In questo turno, \
-         se ti serve subito, chiama `cassaforte_chiedi` con {{id: \"{id}\", motivo}}.",
-        dove = if accesso {
-            String::new()
-        } else {
-            format!(
-                " Dal prossimo messaggio arriva come variabile d'ambiente `{variabile}` {} \
-                 (sul Mac e sulla VPS).",
-                if per_tutti {
-                    "a tutti gli assistenti"
-                } else {
-                    "a te"
-                }
-            )
-        }
-    ))
 }
 
 fn testo_o(a: &Map<String, Value>, k: &str, altrimenti: &str) -> String {
