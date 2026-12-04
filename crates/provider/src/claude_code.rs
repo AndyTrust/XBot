@@ -99,6 +99,22 @@ impl ClaudeCode {
     }
 }
 
+/// Come riaprire la sessione senza `--resume`, se il client dice di non trovarla più (per
+/// esempio dopo un nuovo accesso che ha cancellato le sessioni salvate): si riparte da una
+/// sessione nuova del client, mantenendo la cronologia di XBot (che non dipende dall'id esterno).
+struct Ripiego {
+    programma: PathBuf,
+    cartella: PathBuf,
+    /// La stessa richiesta del turno, ma senza `sessione_esterna_id`.
+    richiesta: RichiestaTurno,
+}
+
+/// Vero se il testo (stderr o `result`) dice che il client non ha trovato la sessione da
+/// riprendere: il messaggio osservato di `claude` è `No conversation found with session ID …`.
+fn sessione_non_trovata(testo: &str) -> bool {
+    testo.to_lowercase().contains("no conversation found")
+}
+
 /// Il processo `claude` caldo di una sessione: più righe utente sullo stesso stdin; il `result`
 /// chiude il turno, non il processo.
 struct Processo {
@@ -110,6 +126,8 @@ struct Processo {
     attesa_kill: Duration,
     /// `total_cost_usd` è cumulativo per processo: si tiene il totale per dare il costo del turno.
     costo_finora: f64,
+    /// `Some` solo alla prima apertura di una sessione ripresa: un solo tentativo di ripiego.
+    ripiego: Option<Ripiego>,
 }
 
 enum Esito {
@@ -117,38 +135,96 @@ enum Esito {
     Interrotto,
     Silenzio,
     Errore(String),
+    /// Il `result` dice che il client non ha trovato la sessione ripresa: si tenta il ripiego
+    /// invece di mandare il `Fallito` in chat.
+    SessioneSconosciuta,
+}
+
+type RigheStdout = tokio::io::Lines<BufReader<tokio::process::ChildStdout>>;
+type StderrInFondo = Option<tokio::task::JoinHandle<String>>;
+
+/// Lo stdout e lo stderr presi da un figlio appena lanciato (condiviso fra l'apertura e il
+/// ripiego, che rimpiazza lo stesso `Processo` con un figlio nuovo).
+fn pezzi_di(figlio: &mut Child) -> Result<(RigheStdout, StderrInFondo), Errore> {
+    let stdout = figlio
+        .stdout
+        .take()
+        .ok_or_else(|| Errore::interno("stdout di claude non disponibile"))?;
+    let stderr = figlio.stderr.take().map(|mut e| {
+        tokio::spawn(async move {
+            let mut buf = Vec::new();
+            let _ = (&mut e)
+                .take(STDERR_MAX as u64 * 4)
+                .read_to_end(&mut buf)
+                .await;
+            let t = String::from_utf8_lossy(&buf).into_owned();
+            let inizio = t.len().saturating_sub(STDERR_MAX);
+            let inizio = (inizio..t.len())
+                .find(|i| t.is_char_boundary(*i))
+                .unwrap_or(t.len());
+            t[inizio..].trim().to_string()
+        })
+    });
+    Ok((BufReader::new(stdout).lines(), stderr))
 }
 
 impl Processo {
-    fn nuovo(mut figlio: Child, silenzio: Duration, attesa_kill: Duration) -> Result<Self, Errore> {
-        let stdout = figlio
-            .stdout
-            .take()
-            .ok_or_else(|| Errore::interno("stdout di claude non disponibile"))?;
-        let stderr = figlio.stderr.take().map(|mut e| {
-            tokio::spawn(async move {
-                let mut buf = Vec::new();
-                let _ = (&mut e)
-                    .take(STDERR_MAX as u64 * 4)
-                    .read_to_end(&mut buf)
-                    .await;
-                let t = String::from_utf8_lossy(&buf).into_owned();
-                let inizio = t.len().saturating_sub(STDERR_MAX);
-                let inizio = (inizio..t.len())
-                    .find(|i| t.is_char_boundary(*i))
-                    .unwrap_or(t.len());
-                t[inizio..].trim().to_string()
-            })
-        });
+    fn nuovo(
+        mut figlio: Child,
+        silenzio: Duration,
+        attesa_kill: Duration,
+        ripiego: Option<Ripiego>,
+    ) -> Result<Self, Errore> {
+        let (righe, stderr) = pezzi_di(&mut figlio)?;
         Ok(Self {
             stdin: figlio.stdin.take(),
             figlio,
-            righe: BufReader::new(stdout).lines(),
+            righe,
             stderr,
             silenzio,
             attesa_kill,
             costo_finora: 0.0,
+            ripiego,
         })
+    }
+
+    /// Rimpiazza il processo (morto) con uno nuovo, per il ripiego senza `--resume`: stesso
+    /// `Processo`, figlio e pipe nuovi, costo azzerato.
+    fn sostituisci(&mut self, mut figlio: Child) -> Result<(), Errore> {
+        let (righe, stderr) = pezzi_di(&mut figlio)?;
+        self.stdin = figlio.stdin.take();
+        self.figlio = figlio;
+        self.righe = righe;
+        self.stderr = stderr;
+        self.costo_finora = 0.0;
+        Ok(())
+    }
+
+    /// Tenta il ripiego senza `--resume`: ferma il processo morto, ne lancia uno nuovo e manda
+    /// un avviso in chat. `false` se non c'è un ripiego da tentare o non riesce ad aprirlo.
+    async fn riprova_senza_resume(&mut self, eventi: &mpsc::Sender<EventoTurno>) -> bool {
+        let Some(r) = self.ripiego.take() else {
+            return false;
+        };
+        let _ = eventi
+            .send(EventoTurno::Avviso(
+                "Claude Code non ha ritrovato la sessione di prima: riparto da una nuova".into(),
+            ))
+            .await;
+        caldi::ferma(&mut self.figlio, self.attesa_kill).await;
+        match lancia(&r.programma, &r.cartella, &r.richiesta) {
+            Ok(figlio) => match self.sostituisci(figlio) {
+                Ok(()) => true,
+                Err(e) => {
+                    tracing::warn!(errore = %e.testo, "ripiego di claude non aperto");
+                    false
+                }
+            },
+            Err(e) => {
+                tracing::warn!(errore = %e.testo, "ripiego di claude non avviato");
+                false
+            }
+        }
     }
 
     async fn leggi(
@@ -183,6 +259,15 @@ impl Processo {
                             *c = (totale - self.costo_finora).max(0.0);
                             self.costo_finora = totale;
                         }
+                        // Il `result` di una `--resume` su una sessione sparita: si tenta il
+                        // ripiego invece di mandare l'errore in chat (solo al primo turno del
+                        // processo, quando `ripiego` è ancora pieno).
+                        if let EventoTurno::Fallito { testo, .. } = &ev
+                            && self.ripiego.is_some()
+                            && sessione_non_trovata(testo)
+                        {
+                            return Esito::SessioneSconosciuta;
+                        }
                         if eventi.send(ev).await.is_err() {
                             return Esito::Interrotto;
                         }
@@ -206,74 +291,94 @@ impl caldi::Conversazione for Processo {
             eventi,
             mut stop,
         } = l;
-        let scritto = match self.stdin.as_mut() {
-            Some(s) => {
-                let riga = format!("{messaggio}\n");
-                match s.write_all(riga.as_bytes()).await {
-                    Ok(()) => s.flush().await.map_err(|e| e.to_string()),
-                    Err(e) => Err(e.to_string()),
-                }
-            }
-            None => Err("stdin chiuso".into()),
-        };
-        if let Err(e) = &scritto {
-            tracing::warn!(errore = %e, "stdin di claude non scritto");
-        }
-        if !caldi::accesi() {
-            // Spento: un turno solo, poi stdin chiuso (come prima della 2.G).
-            self.stdin = None;
-        }
-        let mut lettore = Lettore::nuovo();
-        let esito = self.leggi(&mut lettore, &eventi, &mut stop).await;
-        match esito {
-            Esito::Fine if lettore.finito() => caldi::DopoTurno::Pronto,
-            Esito::Interrotto => {
-                drop(eventi);
-                caldi::ferma(&mut self.figlio, self.attesa_kill).await;
-                caldi::DopoTurno::Chiudi
-            }
-            Esito::Silenzio => {
-                caldi::ferma(&mut self.figlio, self.attesa_kill).await;
-                let minuti = self.silenzio.as_secs_f64() / 60.0;
-                let _ = eventi
-                    .send(EventoTurno::Fallito {
-                        codice: "silenzio".into(),
-                        testo: format!("claude non scrive da {minuti:.1} minuti: interrotto"),
-                    })
-                    .await;
-                caldi::DopoTurno::Chiudi
-            }
-            Esito::Fine | Esito::Errore(_) => {
-                let motivo = match esito {
-                    Esito::Errore(t) => t,
-                    _ => String::new(),
-                };
-                let stato = match tokio::time::timeout(self.attesa_kill, self.figlio.wait()).await {
-                    Ok(Ok(s)) => s.to_string(),
-                    Ok(Err(e)) => format!("attesa fallita: {e}"),
-                    Err(_) => {
-                        caldi::ferma(&mut self.figlio, self.attesa_kill).await;
-                        "non uscito, fermato".into()
-                    }
-                };
-                let err = match self.stderr.take() {
-                    Some(h) => h.await.unwrap_or_default(),
-                    None => String::new(),
-                };
-                let mut testo = format!("claude è uscito senza risultato ({stato})");
-                for parte in [motivo, err] {
-                    if !parte.is_empty() {
-                        testo.push_str(": ");
-                        testo.push_str(&parte);
+        // Un giro normale, più un secondo giro se il primo finisce per una sessione che il
+        // client non ha più (riparte senza `--resume` sul processo nuovo di `riprova_senza_resume`).
+        loop {
+            let scritto = match self.stdin.as_mut() {
+                Some(s) => {
+                    let riga = format!("{messaggio}\n");
+                    match s.write_all(riga.as_bytes()).await {
+                        Ok(()) => s.flush().await.map_err(|e| e.to_string()),
+                        Err(e) => Err(e.to_string()),
                     }
                 }
-                let _ = eventi
-                    .send(EventoTurno::Fallito {
-                        codice: "processo_uscito".into(),
-                        testo,
-                    })
-                    .await;
-                caldi::DopoTurno::Chiudi
+                None => Err("stdin chiuso".into()),
+            };
+            if let Err(e) = &scritto {
+                tracing::warn!(errore = %e, "stdin di claude non scritto");
+            }
+            if !caldi::accesi() {
+                // Spento: un turno solo, poi stdin chiuso (come prima della 2.G).
+                self.stdin = None;
+            }
+            let mut lettore = Lettore::nuovo();
+            let esito = self.leggi(&mut lettore, &eventi, &mut stop).await;
+            match esito {
+                Esito::Fine if lettore.finito() => return caldi::DopoTurno::Pronto,
+                Esito::SessioneSconosciuta => {
+                    if self.riprova_senza_resume(&eventi).await {
+                        continue;
+                    }
+                    let _ = eventi
+                        .send(EventoTurno::Fallito {
+                            codice: "sessione_esterna_sconosciuta".into(),
+                            testo: "claude non ha ritrovato la sessione da riprendere".into(),
+                        })
+                        .await;
+                    return caldi::DopoTurno::Chiudi;
+                }
+                Esito::Interrotto => {
+                    drop(eventi);
+                    caldi::ferma(&mut self.figlio, self.attesa_kill).await;
+                    return caldi::DopoTurno::Chiudi;
+                }
+                Esito::Silenzio => {
+                    caldi::ferma(&mut self.figlio, self.attesa_kill).await;
+                    let minuti = self.silenzio.as_secs_f64() / 60.0;
+                    let _ = eventi
+                        .send(EventoTurno::Fallito {
+                            codice: "silenzio".into(),
+                            testo: format!("claude non scrive da {minuti:.1} minuti: interrotto"),
+                        })
+                        .await;
+                    return caldi::DopoTurno::Chiudi;
+                }
+                Esito::Fine | Esito::Errore(_) => {
+                    let motivo = match esito {
+                        Esito::Errore(t) => t,
+                        _ => String::new(),
+                    };
+                    let stato =
+                        match tokio::time::timeout(self.attesa_kill, self.figlio.wait()).await {
+                            Ok(Ok(s)) => s.to_string(),
+                            Ok(Err(e)) => format!("attesa fallita: {e}"),
+                            Err(_) => {
+                                caldi::ferma(&mut self.figlio, self.attesa_kill).await;
+                                "non uscito, fermato".into()
+                            }
+                        };
+                    let err = match self.stderr.take() {
+                        Some(h) => h.await.unwrap_or_default(),
+                        None => String::new(),
+                    };
+                    let mut testo = format!("claude è uscito senza risultato ({stato})");
+                    for parte in [motivo, err] {
+                        if !parte.is_empty() {
+                            testo.push_str(": ");
+                            testo.push_str(&parte);
+                        }
+                    }
+                    if sessione_non_trovata(&testo) && self.riprova_senza_resume(&eventi).await {
+                        continue;
+                    }
+                    let _ = eventi
+                        .send(EventoTurno::Fallito {
+                            codice: "processo_uscito".into(),
+                            testo,
+                        })
+                        .await;
+                    return caldi::DopoTurno::Chiudi;
+                }
             }
         }
     }
@@ -409,7 +514,23 @@ impl Provider for ClaudeCode {
             }
         };
         let pid = figlio.id();
-        let processo = Processo::nuovo(figlio, self.silenzio, self.attesa_kill)?;
+        // Un ripiego solo se questo turno riprende una sessione esistente: se il client non
+        // la trova più (nuovo accesso, sessioni cancellate…) si riparte da una nuova, con la
+        // stessa richiesta meno `--resume`, invece di fallire il turno a ogni messaggio.
+        let ripiego = richiesta
+            .sessione_esterna_id
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .map(|_| {
+                let mut senza_resume = richiesta.clone();
+                senza_resume.sessione_esterna_id = None;
+                Ripiego {
+                    programma: self.programma.clone(),
+                    cartella: cartella.clone(),
+                    richiesta: senza_resume,
+                }
+            });
+        let processo = Processo::nuovo(figlio, self.silenzio, self.attesa_kill, ripiego)?;
         caldi::apri(
             &richiesta.sessione_id,
             ID,

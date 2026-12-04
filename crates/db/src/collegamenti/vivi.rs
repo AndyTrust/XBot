@@ -109,7 +109,9 @@ pub fn per_assistente(
         match vivo(conn, chiave, &id) {
             Ok(c) if c.pronto() => v.push(c),
             Ok(_) => {
-                tracing::info!(collegamento = %id, "collegamento senza accesso OAuth valido: fuori dal turno")
+                // Non è una sorpresa a ogni turno: l'avviso all'utente (una volta sola) lo manda
+                // `Motore::s2i_prepara_oauth`; qui basta il livello di debug.
+                tracing::debug!(collegamento = %id, "collegamento senza accesso OAuth valido: fuori dal turno")
             }
             Err(e) => {
                 tracing::warn!(collegamento = %id, codice = e.codice.come_testo(), "collegamento saltato nel turno")

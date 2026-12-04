@@ -10,9 +10,9 @@
 
 pub mod cliente;
 pub mod collega;
-pub mod memoria_comune;
 pub mod figlie;
 pub mod lavagna;
+pub mod memoria_comune;
 pub mod permesso;
 pub mod ponte;
 pub mod specchio;
