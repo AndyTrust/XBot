@@ -283,19 +283,9 @@ pub(super) fn prepara_turno(
         file_sistema.push(PathBuf::from(p));
     }
     if let Some(cartella) = a["memoria_cartella"].as_str() {
-        let cartella = Path::new(cartella);
-        // La nota del progetto: `<cartella>/<nome>.md`, o `Memoria.md` se quella non c'è.
-        if let Some(nome) = cartella.file_name() {
-            let mut nota = nome.to_os_string();
-            nota.push(".md");
-            let nota = cartella.join(nota);
-            let alternativa = cartella.join("Memoria.md");
-            file_sistema.push(if !nota.is_file() && alternativa.is_file() {
-                alternativa
-            } else {
-                nota
-            });
-        }
+        // La nota del progetto: `<cartella>/<nome>.md`, altrimenti `MEMORIA.md` (come la
+        // memoria comune di Andrea Brain su OneDrive) o `Memoria.md`.
+        file_sistema.push(crate::memoria::nota_predefinita(Path::new(cartella)));
     }
     // Col ripiego la sessione del client stava sull'altro computer: qui si riparte.
     let stessa_esterna =

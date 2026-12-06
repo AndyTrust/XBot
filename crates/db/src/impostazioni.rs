@@ -65,6 +65,10 @@ pub fn scrivi_pubbliche(conn: &Connection, valori: &Map<String, Value>) -> Rispo
     for k in valori.keys() {
         crate::controlli::lunghezza("chiave", Some(k), crate::controlli::CHIAVE_IMPOSTAZIONE)?;
     }
+    // `memoria.ingresso` è un percorso di file di sistema (letto a ogni turno): niente URL.
+    if let Some(v) = valori.get("memoria.ingresso") {
+        crate::controlli::percorso_locale("memoria.ingresso", v.as_str())?;
+    }
     crate::util::in_transazione(conn, || {
         for (k, v) in valori {
             scrivi(conn, k, v)?;
@@ -95,6 +99,26 @@ mod test {
                 Codice::ChiaveRiservata
             );
             assert_eq!(leggi(c, "accesso.password_hash")?, Some(json!("x")));
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn memoria_ingresso_rifiuta_un_url() {
+        let db = crate::db_prova();
+        db.con(|c| {
+            let mut m = Map::new();
+            m.insert(
+                "memoria.ingresso".into(),
+                json!("https://1drv.ms/f/qualcosa.md"),
+            );
+            assert_eq!(
+                scrivi_pubbliche(c, &m).unwrap_err().codice,
+                Codice::PercorsoNonValido
+            );
+            m.insert("memoria.ingresso".into(), json!("/dati/memoria.md"));
+            assert!(scrivi_pubbliche(c, &m).is_ok());
             Ok(())
         })
         .unwrap();

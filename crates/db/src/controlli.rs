@@ -58,6 +58,38 @@ pub fn lunghezze(campi: &Map<String, Value>, limiti: &[(&str, usize)]) -> Rispos
     Ok(())
 }
 
+/// `percorso_non_valido` se il testo ha lo schema di un URL (`https://…`, `onedrive://…`…):
+/// un file o una cartella di XBot (profilo, memoria, file di sistema) vuole un percorso locale
+/// sul disco del server, sincronizzato lì da fuori (OneDrive, Syncthing…), non un link.
+/// Un percorso Windows (`C:\…`) non è un URL: lo schema vuole almeno due lettere.
+pub fn percorso_locale(campo: &str, valore: Option<&str>) -> Risposta<()> {
+    let Some(v) = valore.map(str::trim).filter(|v| !v.is_empty()) else {
+        return Ok(());
+    };
+    let schema_url = v
+        .split_once("://")
+        .is_some_and(|(schema, _)| schema.len() > 1 && schema.chars().all(char::is_alphanumeric));
+    if schema_url {
+        Err(Errore::nuovo(
+            Codice::PercorsoNonValido,
+            format!(
+                "{campo}: «{v}» è un URL, non un percorso locale; usa il file sincronizzato \
+                 sul disco del server"
+            ),
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+/// I percorsi di una modifica parziale (vedi `percorso_locale`).
+pub fn percorsi_locali(campi: &Map<String, Value>, nomi: &[&str]) -> Risposta<()> {
+    for n in nomi {
+        percorso_locale(n, campi.get(*n).and_then(Value::as_str))?;
+    }
+    Ok(())
+}
+
 fn esiste(conn: &Connection, tabella: &str, id: &str) -> Risposta<bool> {
     // `tabella` viene sempre da questo modulo, mai dal client.
     let sql = format!("SELECT 1 FROM {tabella} WHERE id = ?1");
@@ -193,5 +225,33 @@ mod test {
             Ok(())
         })
         .unwrap();
+    }
+
+    #[test]
+    fn percorso_locale_rifiuta_gli_url() {
+        assert!(percorso_locale("profilo_percorso", None).is_ok());
+        assert!(percorso_locale("profilo_percorso", Some("")).is_ok());
+        assert!(percorso_locale("profilo_percorso", Some("/dati/profilo.md")).is_ok());
+        assert!(percorso_locale("memoria_cartella", Some(r"C:\xbot\memoria")).is_ok());
+        let codice = |r: Risposta<()>| r.unwrap_err().codice;
+        for url in [
+            "https://1drv.ms/f/c/abc/def.md",
+            "http://esempio.it/profilo.md",
+            "onedrive://cartella",
+        ] {
+            assert_eq!(
+                codice(percorso_locale("profilo_percorso", Some(url))),
+                Codice::PercorsoNonValido,
+                "{url}"
+            );
+        }
+        let m = json!({ "memoria_cartella": "https://1drv.ms/x" });
+        assert_eq!(
+            codice(percorsi_locali(
+                m.as_object().unwrap(),
+                &["memoria_cartella"]
+            )),
+            Codice::PercorsoNonValido
+        );
     }
 }

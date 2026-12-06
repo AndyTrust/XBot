@@ -74,6 +74,9 @@ pub struct Ritorno {
     pub code: Option<String>,
     pub state: Option<String>,
     pub error: Option<String>,
+    /// RFC 9207: chi ha rilasciato il codice. Va passato a `rmcp`, che lo confronta
+    /// con l issuer dei metadati (se il server lo dichiara obbligatorio, senza `iss` rifiuta).
+    pub iss: Option<String>,
 }
 
 fn vai(dove: &str) -> Response {
@@ -147,6 +150,7 @@ pub async fn ritorno(
         &s.oauth_tentativi,
         &code,
         &state,
+        r.iss.as_deref(),
     )
     .await;
     match esito {
