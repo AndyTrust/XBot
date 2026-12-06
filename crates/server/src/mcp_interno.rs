@@ -479,8 +479,21 @@ fn strumenti_interni() -> Vec<Tool> {
             }),
             &["file"],
         ),
+        strumento(
+            "memoria_unita_scrivi",
+            "Scrive un fatto, una decisione, lo stato di un compito o una nota nella memoria condivisa da tutti i provider. I segreti nel testo vengono tolti.",
+            json!({ "genere": s("fatto, decisione, compito o nota"), "testo": s("la frase, senza segreti") }),
+            &["testo"],
+        ),
+        strumento(
+            "memoria_unita_cerca",
+            "Cerca nella memoria condivisa fra i provider.",
+            json!({ "parole": s("parole da cercare") }),
+            &["parole"],
+        ),
     ];
     v.extend(crate::posta::definizioni());
+    v.extend(crate::computer_uso::definizioni());
     v
 }
 
@@ -543,6 +556,38 @@ impl ServerInterno {
             "lavagna_leggi" => strumenti::esito(lavagna::leggi(m, t, &a).await),
             "lavagna_scrivi" => strumenti::esito(lavagna::scrivi(m, t, &a).await),
             "lavagna_prendo_file" => strumenti::esito(lavagna::prendo_file(m, t, &a).await),
+            "memoria_unita_scrivi" => {
+                let genere = {
+                    let g = argomento(&a, "genere");
+                    if g.is_empty() {
+                        "nota".to_string()
+                    } else {
+                        g.to_string()
+                    }
+                };
+                let testo = argomento(&a, "testo").to_string();
+                let r =
+                    m.db.esegui(move |c| {
+                        let ok = xbot_db::memoria::scrivi(c, &genere, &testo, "xbot")?;
+                        Ok(if ok {
+                            "scritta nella memoria condivisa".to_string()
+                        } else {
+                            "già presente, oppure senza testo dopo aver tolto i segreti".to_string()
+                        })
+                    })
+                    .await;
+                strumenti::esito(r.map_err(|e| e.testo))
+            }
+            "memoria_unita_cerca" => {
+                let parole = argomento(&a, "parole").to_string();
+                let r =
+                    m.db.esegui(move |c| {
+                        let v = xbot_db::memoria::cerca(c, &parole, 20)?;
+                        Ok(Value::Array(v).to_string())
+                    })
+                    .await;
+                strumenti::esito(r.map_err(|e| e.testo))
+            }
             "invia_a" => {
                 let r = crate::menzioni::da_strumento(
                     &m.motore,
@@ -552,6 +597,9 @@ impl ServerInterno {
                 )
                 .await;
                 strumenti::esito(r)
+            }
+            n if n.starts_with("computer_") => {
+                strumenti::esito(crate::computer_uso::chiama(m, t, n, &a).await)
             }
             n if n.starts_with("posta_") => {
                 let ctx = crate::posta::Contesto {
@@ -578,7 +626,7 @@ impl ServerHandler for ServerInterno {
                 xbot_core::VERSIONE,
             ))
             .with_instructions(
-                "Gli strumenti di XBot dell'utente: cassaforte, quaderno, memoria, colleghi.",
+                "Gli strumenti di XBot dell'utente: cassaforte, quaderno, memoria, colleghi, e il computer dell'assistente quando è acceso.",
             )
     }
 

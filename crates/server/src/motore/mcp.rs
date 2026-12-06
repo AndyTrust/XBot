@@ -356,6 +356,12 @@ impl Motore {
                  sul tuo schermo."
             ));
         }
+        testo.push_str(
+            " Se hai gli strumenti computer_schede, computer_cerca, computer_leggi, \
+             computer_apri, computer_chiudi e computer_controlla, usali per il browser. \
+             Aprire e chiudere chiedono il sì in chat. Dopo un'apertura chiama \
+             computer_controlla con l'host atteso.",
+        );
         l.richiesta.sistema = Some(match l.richiesta.sistema.take() {
             Some(s) => format!("{s}\n\n---\n\n{testo}"),
             None => testo,

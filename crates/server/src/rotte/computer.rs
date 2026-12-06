@@ -154,12 +154,22 @@ pub async fn terminale(
         Ok(risp) => {
             let stato = risp.status();
             let mut b = Response::builder().status(stato.as_u16());
+            let porta_u = u16::try_from(porta).unwrap_or(0);
             for h in [
                 header::CONTENT_TYPE,
                 header::LOCATION,
                 header::CACHE_CONTROL,
             ] {
                 if let Some(v) = risp.headers().get(&h) {
+                    if h == header::LOCATION {
+                        if let Ok(s) = v.to_str()
+                            && let Some(nuova) =
+                                crate::computer_comandi::location_per_il_browser(s, porta_u)
+                        {
+                            b = b.header(h, nuova);
+                        }
+                        continue;
+                    }
                     b = b.header(h, v.as_bytes());
                 }
             }

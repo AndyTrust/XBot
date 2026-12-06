@@ -356,6 +356,14 @@ impl Motore {
         let memoria = testo_di_sistema(&file_memoria).await;
         l.richiesta.sistema =
             crate::sistema::componi(&self.db, &self.profili, sessione_id, memoria).await;
+        if let Ok(blocco) = self.db.esegui(|c| xbot_db::memoria::blocco(c, 12)).await
+            && !blocco.is_empty()
+        {
+            l.richiesta.sistema = Some(match l.richiesta.sistema.take() {
+                Some(s) => format!("{s}\n\n---\n\n{blocco}"),
+                None => blocco,
+            });
+        }
         l.richiesta.allegati =
             crate::sistema::allegati_del_turno(&self.db, sessione_id, &l.invio_id).await;
         // --- fine S1 ---

@@ -92,6 +92,23 @@ impl Motore {
             }
         };
         tracing::info!(turno = %l.turno.id, stato = %stato_finale, "turno chiuso");
+        let (prov, tid, st) = (
+            l.turno.provider_id.clone(),
+            l.turno.id.clone(),
+            stato_finale.clone(),
+        );
+        let limite = match &fine {
+            Fine::Fallito { codice, testo } => crate::router_scelta::sembra_limite(codice, testo),
+            Fine::Finito { .. } => false,
+        };
+        let _ = self
+            .db
+            .esegui(move |c| {
+                xbot_db::memoria::nota_turno(c, &tid, &prov, &st)?;
+                crate::router_scelta::segna_esito(c, &prov, limite && st != "riuscito")?;
+                Ok(())
+            })
+            .await;
         // Prima si libera la sessione (o si prende il prossimo), poi si annuncia la fine:
         // chi vede «riuscito» trova la sessione già libera.
         let prossimo = self.prossimo_o_libera(sessione_id);

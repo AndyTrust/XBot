@@ -27,16 +27,49 @@ fn porta(nome: &str, predefinita: u16) -> u16 {
         .unwrap_or(predefinita)
 }
 
-/// L'indirizzo dei servizi del PC, se la voce è accesa.
+/// L'indirizzo dei servizi del PC, se la voce è accesa e il nome è solo un host.
 fn host() -> Option<String> {
     std::env::var("XBOT_PC_WINDOWS")
         .ok()
-        .map(|h| h.trim().to_string())
-        .filter(|h| !h.is_empty())
+        .and_then(|h| host_accettato(&h))
+}
+
+/// Un nome o un IPv4, senza schema, utente, porta o percorso. La porta sta nelle altre variabili.
+pub fn host_accettato(grezzo: &str) -> Option<String> {
+    let h = grezzo.trim();
+    if h.is_empty() || h.len() > 253 {
+        return None;
+    }
+    if h.contains(['/', '\\', '@', '?', '#', ':', ' ']) || h.contains("..") {
+        return None;
+    }
+    if h.starts_with('.') || h.ends_with('.') || h.starts_with('-') {
+        return None;
+    }
+    if !h
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_')
+    {
+        return None;
+    }
+    if h.eq_ignore_ascii_case("metadata.google.internal")
+        || h == "169.254.169.254"
+        || h == "0.0.0.0"
+    {
+        return None;
+    }
+    Some(h.to_string())
 }
 
 /// `GET /pc-windows`: se la voce c'è e dove aprire terminale e schermo.
 pub async fn leggi() -> axum::Json<Value> {
+    let grezzo = std::env::var("XBOT_PC_WINDOWS").unwrap_or_default();
+    if !grezzo.trim().is_empty() && host_accettato(&grezzo).is_none() {
+        return axum::Json(json!({
+            "attivo": false,
+            "motivo": "XBOT_PC_WINDOWS non è un nome di host utilizzabile"
+        }));
+    }
     if host().is_none() {
         return axum::Json(json!({ "attivo": false }));
     }
@@ -77,6 +110,9 @@ async fn inoltra(
     let Some(h) = host() else {
         return StatusCode::NOT_FOUND.into_response();
     };
+    if !matches!(metodo, Method::GET | Method::HEAD | Method::POST) {
+        return StatusCode::METHOD_NOT_ALLOWED.into_response();
+    }
     let (porta_servizio, protocollo) = (b.porta, b.protocollo);
     let Some(percorso) = percorso_interno(&uri, b.base, b.nuova_base) else {
         return StatusCode::NOT_FOUND.into_response();
@@ -89,7 +125,12 @@ async fn inoltra(
             .into_response();
     }
     let url = format!("http://{h}:{porta_servizio}{percorso}");
-    let mut r = s.motore.computer().http().request(metodo, &url);
+    let mut r = s
+        .motore
+        .computer()
+        .http()
+        .request(metodo, &url)
+        .timeout(std::time::Duration::from_secs(15));
     if let Some(t) = intestazioni.get(header::CONTENT_TYPE) {
         r = r.header(header::CONTENT_TYPE, t);
     }
@@ -111,8 +152,8 @@ async fn inoltra(
                 Err(_) => StatusCode::BAD_GATEWAY.into_response(),
             }
         }
-        Err(e) => {
-            tracing::warn!(errore = %e, "servizio del PC Windows non raggiungibile");
+        Err(_) => {
+            tracing::warn!("servizio del PC Windows non raggiungibile");
             StatusCode::BAD_GATEWAY.into_response()
         }
     }
@@ -190,5 +231,16 @@ mod test {
         assert!(percorso_interno(&u, BASE_TERMINALE, BASE_TTYD).is_none());
         let u: axum::http::Uri = "/api/v1/pc-windows/schermo/vnc.html".parse().unwrap();
         assert_eq!(percorso_interno(&u, BASE_SCHERMO, "").unwrap(), "/vnc.html");
+    }
+
+    #[test]
+    fn host_solo_nome() {
+        assert_eq!(host_accettato("172.17.0.1").as_deref(), Some("172.17.0.1"));
+        assert_eq!(host_accettato(" pc.locale ").as_deref(), Some("pc.locale"));
+        assert!(host_accettato("http://172.17.0.1").is_none());
+        assert!(host_accettato("utente@pc").is_none());
+        assert!(host_accettato("172.17.0.1:7682").is_none());
+        assert!(host_accettato("169.254.169.254").is_none());
+        assert!(host_accettato("").is_none());
     }
 }

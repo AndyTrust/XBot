@@ -39,7 +39,9 @@ pub mod routine;
 pub mod sessioni;
 pub mod sezioni;
 // --- 2.H ---
+pub mod compiti;
 pub mod computer;
+pub mod memoria;
 // --- fine 2.H ---
 pub mod turni;
 mod util;
@@ -68,10 +70,11 @@ pub const MIGRAZIONI: &[(u32, &str)] = &[
     (11, include_str!("../migrazioni/011.sql")),
     (12, include_str!("../migrazioni/012.sql")),
     (13, include_str!("../migrazioni/013.sql")),
+    (14, include_str!("../migrazioni/014.sql")),
 ];
 
 /// La versione a cui `apri` porta ogni database.
-pub const VERSIONE_SCHEMA: u32 = 13;
+pub const VERSIONE_SCHEMA: u32 = 14;
 
 /// Il database: una connessione protetta da un `Mutex` (prima versione).
 #[derive(Clone)]
@@ -224,11 +227,19 @@ mod test {
             [],
         )
         .unwrap();
-        assert_eq!(migra(&conn).unwrap(), 13);
+        assert_eq!(migra(&conn).unwrap(), VERSIONE_SCHEMA);
         let forma: String = conn
             .query_row("SELECT avatar_forma FROM assistente", [], |r| r.get(0))
             .unwrap();
         assert_eq!(forma, "personaggio:maggiordomo-maranza");
+        let n: i64 = conn
+            .query_row("SELECT COUNT(*) FROM memoria_voce", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 0);
+        let n: i64 = conn
+            .query_row("SELECT COUNT(*) FROM compito", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 0);
     }
 
     #[test]

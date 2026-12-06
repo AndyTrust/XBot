@@ -175,23 +175,32 @@ pub(super) fn scegli_provider(
     };
     let mut ripiego = None;
     let (prov, macchina_remota) = if scelto == "auto" {
-        match remota {
-            Some((m, prov)) if disp.connesse.contains(&m) => (prov[0].clone(), Some(m)),
-            Some((m, _)) => {
-                let nome = xbot_db::macchine::leggi(c, &m)?["nome"]
-                    .as_str()
-                    .unwrap_or("il computer")
-                    .to_string();
-                ripiego = Some(nome);
-                (
+        if let Some(p) = crate::router_scelta::per_auto(c, &disp.ids)? {
+            match &remota {
+                Some((m, provs)) if disp.connesse.contains(m) && provs.iter().any(|x| x == &p) => {
+                    (p, Some(m.clone()))
+                }
+                _ => (p, None),
+            }
+        } else {
+            match remota {
+                Some((m, prov)) if disp.connesse.contains(&m) => (prov[0].clone(), Some(m)),
+                Some((m, _)) => {
+                    let nome = xbot_db::macchine::leggi(c, &m)?["nome"]
+                        .as_str()
+                        .unwrap_or("il computer")
+                        .to_string();
+                    ripiego = Some(nome);
+                    (
+                        provider::primo_attivo(c, &disp.ids)?.ok_or_else(fermo)?,
+                        None,
+                    )
+                }
+                None => (
                     provider::primo_attivo(c, &disp.ids)?.ok_or_else(fermo)?,
                     None,
-                )
+                ),
             }
-            None => (
-                provider::primo_attivo(c, &disp.ids)?.ok_or_else(fermo)?,
-                None,
-            ),
         }
     } else {
         if !provider::attivo(c, &scelto)? {
