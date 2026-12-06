@@ -252,7 +252,20 @@ async fn impianta_provider(
     Registro::nuovo(provider).sincronizza(&db).await
 }
 
+/// `XBOT_RICHIEDE_CARTELLE`: un errore chiaro una volta all'avvio invece del WARN ripetuto a
+/// ogni turno quando un montaggio (OneDrive, un disco esterno…) è caduto o non è mai partito.
+fn verifica_cartelle_richieste(config: &Config) {
+    for p in config.cartelle_mancanti() {
+        tracing::error!(
+            cartella = %p.display(),
+            "cartella richiesta assente o non montata: XBot parte lo stesso, ma quello che ci \
+             sta dentro (memoria, file) non si vede finché non torna"
+        );
+    }
+}
+
 async fn servi(config: Config) -> Risposta<()> {
+    verifica_cartelle_richieste(&config);
     let db = Db::apri(&config.db)?;
     // --- S1 --- servizi della 2.D dall'ambiente (cassaforte, profili, blob, VAPID) e compiti.
     let opzioni = xbot_server::servizi::OpzioniServizi::da_ambiente(&config.db);

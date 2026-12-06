@@ -11,6 +11,10 @@ Parole chiave nel testo:
   [lento]     aspetta 30 s prima di rispondere (per provare l'interruzione)
   [muto]      non stampa nulla per 30 s (per provare il silenzio)
   [crolla]    scrive su stderr ed esce con codice 3 senza `result`
+  [sessione_sconosciuta] con `--resume`: scrive «No conversation found with session ID …» su
+    stderr ed esce con codice 1 senza `result` (sessione sparita dopo un nuovo accesso)
+  [sessione_sempre_sconosciuta] come sopra ma anche senza `--resume` (per provare che il
+    ripiego si tenta una sola volta)
   [pid]       risponde «pid <pid> turno <n>» (per provare il processo caldo)
 
 Più righe utente sullo stesso stdin sono più turni dello stesso processo (Fase 2.G).
@@ -162,6 +166,14 @@ def turno(riga, sid, n):
     if "[crolla]" in testo:
         sys.stderr.write("errore finto: credenziali mancanti\n")
         sys.exit(3)
+    if "[sessione_sconosciuta]" in testo and argomento("--resume"):
+        sys.stderr.write(f"No conversation found with session ID {sid}\n")
+        sys.exit(1)
+    if "[sessione_sempre_sconosciuta]" in testo:
+        # Come sopra, ma anche senza `--resume`: per provare che il ripiego si tenta una sola
+        # volta (il client resta rotto anche sulla sessione nuova).
+        sys.stderr.write(f"No conversation found with session ID {sid}\n")
+        sys.exit(1)
     if "[muto]" in testo:
         time.sleep(30)
     da_mcp = None

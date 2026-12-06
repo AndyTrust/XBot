@@ -64,6 +64,9 @@ pub enum Codice {
     AggiornamentiDisattivati,
     SorgenteSconosciuta,
     InCorso,
+    /// Un percorso di file (profilo, memoria, file di sistema…) che non è locale: per esempio
+    /// un URL (`https://…`) invece di un percorso sincronizzato sul disco del server.
+    PercorsoNonValido,
 }
 
 impl Codice {
@@ -123,6 +126,7 @@ impl Codice {
             Self::AggiornamentiDisattivati => "aggiornamenti_disattivati",
             Self::SorgenteSconosciuta => "sorgente_sconosciuta",
             Self::InCorso => "in_corso",
+            Self::PercorsoNonValido => "percorso_non_valido",
             // --- fine S2 ---
         }
     }
