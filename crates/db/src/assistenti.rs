@@ -55,6 +55,9 @@ pub fn crea(conn: &Connection, n: &NuovoAssistente) -> Risposta<Value> {
     ] {
         controlli::riferimento(conn, campo, valore.as_deref())?;
     }
+    controlli::percorso_locale("profilo_percorso", n.profilo_percorso.as_deref())?;
+    controlli::percorso_locale("memoria_cartella", n.memoria_cartella.as_deref())?;
+    controlli::percorso_locale("quaderno_percorso", n.quaderno_percorso.as_deref())?;
     let id = nuovo_id();
     let ora = ora_ms();
     let sezione = n.sezione_id.clone().unwrap_or_else(|| NON_ASSEGNATI.into());
@@ -224,6 +227,10 @@ pub fn aggiorna(conn: &Connection, id: &str, campi: &Map<String, Value>) -> Risp
             ("descrizione", controlli::DESCRIZIONE),
         ],
     )?;
+    controlli::percorsi_locali(
+        campi,
+        &["profilo_percorso", "memoria_cartella", "quaderno_percorso"],
+    )?;
     let mut campi = campi.clone();
     let sezione = campi.remove("sezione_id");
     let ordine = campi.remove("ordine_in_sezione").and_then(|v| v.as_i64());
@@ -313,6 +320,45 @@ mod test {
             assert!(elenca(c, false)?.is_empty());
             assert!(crea(c, &NuovoAssistente::default()).is_err());
             assert_eq!(a["menzione"], "atena");
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn profilo_e_memoria_rifiutano_un_url() {
+        let db = crate::db_prova();
+        db.con(|c| {
+            let e = crea(
+                c,
+                &NuovoAssistente {
+                    nome: "Atena".into(),
+                    memoria_cartella: Some("https://1drv.ms/f/c/x/y.md".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap_err();
+            assert_eq!(e.codice, Codice::PercorsoNonValido);
+            let a = crea(
+                c,
+                &NuovoAssistente {
+                    nome: "Era".into(),
+                    ..Default::default()
+                },
+            )?;
+            let id = a["id"].as_str().unwrap().to_string();
+            let mut m = Map::new();
+            m.insert(
+                "profilo_percorso".into(),
+                Value::from("https://esempio.it/p.md"),
+            );
+            let e = aggiorna(c, &id, &m).unwrap_err();
+            assert_eq!(e.codice, Codice::PercorsoNonValido);
+            m.insert(
+                "profilo_percorso".into(),
+                Value::from("/dati/profili/era.md"),
+            );
+            assert!(aggiorna(c, &id, &m).is_ok());
             Ok(())
         })
         .unwrap();

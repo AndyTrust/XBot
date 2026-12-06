@@ -6,11 +6,15 @@
 #   ./installa.sh --modo vps --nome XBot --dominio bot.example.org --si
 #   ./installa.sh --modo worker --url https://bot.example.org --biglietto <biglietto> --si
 #   ./installa.sh --biglietto-nuovo       stampa un biglietto per collegare un altro computer
-#   ./installa.sh --aggiorna              passa all'ultima versione (tag v*), con ripristino se fallisce
+#   ./installa.sh --aggiorna              aggiorna dal ramo (S_RAMO o --ramo) o dall'ultimo tag v*
+#   ./installa.sh --registra --modo vps --ramo main --prefisso /opt/xbot \
+#       --dati /var/lib/xbot --config /etc/xbot/xbot.env --si
+#                                         registra un'installazione già presente, senza compilare
 #   ./installa.sh --aggiornamento auto    aggiornamento automatico ogni giorno alle 04:00
 #   ./installa.sh --versione              versione installata e ultima pubblicata
 #
-# Rilanciarlo aggiorna binari, interfaccia e servizi: database, segreti e utente restano.
+# --aggiorna sostituisce solo binari, web/ e voce/. L'unità di servizio e il file d'ambiente
+# restano, salvo --con-servizio. Database, segreti e utente restano in ogni caso.
 # ./installa.sh --aiuto elenca tutte le opzioni.
 set -euo pipefail
 
@@ -24,6 +28,7 @@ MODO=""; NOME=""; UTENTE=""; DOMINIO=""; ASCOLTO=""; PORTA=""
 PREFISSO=""; DATI=""; CONFIG=""; URL_SERVER=""; BIGLIETTO=""
 SI=0; SENZA_CLAUDE=0; SENZA_SERVIZIO=0; SENZA_WORKER=0; INSTALLA_RUST=0; CON_VOCE=0; BIGLIETTO_NUOVO=0
 AGGIORNA=0; PASSO2=0; DA_REF=""; RAMO=""; MODO_AGG=""; SOLO_VERSIONE=0
+REGISTRA=0; CON_SERVIZIO=0; SOLO_FILE=0
 ARGOMENTI=("$@")
 
 aiuto() {
@@ -50,9 +55,15 @@ Uso: ./installa.sh [opzioni]
                              solo Claude Code, e solo alla prima installazione)
   --con-voce                 crea il venv di faster-whisper (scarica pacchetti da PyPI)
   --installa-rust            con --si: installa Rust con rustup se manca (scarica da sh.rustup.rs)
-  --aggiorna                 git fetch, ultimo tag v* (o --ramo), compila, sostituisce, riavvia e
-                             controlla salute; se qualcosa fallisce rimette la versione di prima
+  --aggiorna                 git fetch, ramo (--ramo o S_RAMO) o ultimo tag v*, compila a bassa
+                             priorità, sostituisce binari web e voce, riavvia e controlla salute.
+                             Se qualcosa fallisce rimette la versione di prima. Non riscrive
+                             l'unità di servizio né il file d'ambiente
   --ramo <ramo>              con --aggiorna: segue il ramo (es. main) invece dei tag
+  --con-servizio             con --aggiorna: riscrive anche l'unità di servizio e le chiavi non
+                             segrete del file d'ambiente
+  --registra                 scrive .git/xbot-installa.conf dalle opzioni e termina, senza
+                             compilare né riavviare
   --aggiornamento auto|avvisa|no
                              auto: aggiornamento ogni giorno alle 04:00; avvisa (predefinito): solo
                              l'avviso nell'app; no: niente. Su un'installazione esistente cambia
@@ -85,7 +96,10 @@ while [ $# -gt 0 ]; do
     --aggiorna) AGGIORNA=1; shift ;;
     --aggiorna-passo2) PASSO2=1; AGGIORNA=1; shift ;;
     --da) DA_REF="${2:-}"; shift 2 ;;
-    --ramo) RAMO="${2:-}"; shift 2 ;;
+    --ramo) RAMO="${2:-}"; [ -n "$RAMO" ] || { echo "--ramo vuole un nome" >&2; exit 2; }; shift 2 ;;
+    --con-servizio) CON_SERVIZIO=1; shift ;;
+    --registra) REGISTRA=1; shift ;;
+    --solo-file) SOLO_FILE=1; shift ;;
     --aggiornamento) MODO_AGG="${2:-}"; shift 2 ;;
     --versione) SOLO_VERSIONE=1; shift ;;
     --si) SI=1; shift ;;
@@ -126,6 +140,18 @@ if [ "$CONF_ESISTE" -eq 1 ] && { [ "$AGGIORNA" -eq 1 ] || [ "$SOLO_VERSIONE" -eq
   [ "$SENZA_WORKER" -eq 1 ] || SENZA_WORKER="${S_SENZA_WORKER:-0}"
   [ -n "${CARGO_TARGET_DIR:-}" ] || { [ -z "${S_CARGO_TARGET_DIR:-}" ] || export CARGO_TARGET_DIR="$S_CARGO_TARGET_DIR"; }
   SI=1
+fi
+# --aggiorna sostituisce binari, web e voce. L'unità e l'ambiente si riscrivono solo con --con-servizio.
+if [ "$PASSO2" -eq 1 ] && [ "$CON_SERVIZIO" -eq 0 ]; then
+  SOLO_FILE=1
+fi
+if [ "$SOLO_FILE" -eq 1 ] && [ "$CON_SERVIZIO" -eq 1 ]; then
+  echo "--solo-file e --con-servizio insieme non vanno" >&2
+  exit 2
+fi
+if [ "$SOLO_FILE" -eq 1 ] && [ "$PASSO2" -eq 0 ] && [ "$AGGIORNA" -eq 0 ]; then
+  echo "--solo-file si usa con --aggiorna" >&2
+  exit 2
 fi
 
 # ------------------------------------------------------------------------------------------------
@@ -395,6 +421,10 @@ print(max(v, key=lambda s: [int(n) for n in re.findall(r"\d+", s)]) if v else ""
 }
 
 versione_sorgente() {
+  # Sul ramo si scrive l'hash intero: il server lo confronta con il commit remoto.
+  if [ -n "$RAMO" ]; then
+    git -C "$RADICE" rev-parse HEAD 2>/dev/null && return
+  fi
   git -C "$RADICE" describe --tags --exact-match 2>/dev/null \
     || git -C "$RADICE" rev-parse --short HEAD 2>/dev/null || echo sconosciuta
 }
@@ -441,11 +471,43 @@ staccati_dal_servizio() {
   avviso "systemd-run non riuscito: proseguo, ma il riavvio del servizio può interrompere questo script"
 }
 
+# Vero se il commit $1 è un antenato di $2, o è lo stesso.
+e_antenato() { git -C "$RADICE" merge-base --is-ancestor "$1" "$2"; }
+
+# Ferma l'aggiornamento se il clone o la versione in opera non sono sul commit di arrivo.
+blocca_se_indietro() {
+  local dest="$1" dove="$2" inst=""
+  if ! e_antenato HEAD "$dest"; then
+    errore "La versione installata ha modifiche che non sono su ${dove}: aggiornamento bloccato"
+  fi
+  [ -n "$DATI" ] && come_root test -f "$DATI/versione.txt" || return 0
+  inst="$(come_root cut -d' ' -f1 "$DATI/versione.txt")"
+  [ -n "$inst" ] && [ "$inst" != "sconosciuta" ] || return 0
+  if git -C "$RADICE" cat-file -e "${inst}^{commit}" 2>/dev/null; then
+    if ! e_antenato "$inst" "$dest"; then
+      errore "La versione installata ha modifiche che non sono su ${dove}: aggiornamento bloccato"
+    fi
+    return 0
+  fi
+  if [ -n "$RAMO" ]; then
+    errore "Non verifico se la versione installata è su ${dove}: aggiornamento bloccato"
+  fi
+}
+
+ramo_valido() {
+  [ -n "$1" ] || return 1
+  case "$1" in
+    -*|*'..'*|*' '*|*~*) return 1 ;;
+  esac
+  [ -z "$(printf '%s' "$1" | tr -d 'A-Za-z0-9._/-')" ]
+}
+
 aggiorna_sorgente() {
-  local prima dest
+  local prima dest dest_commit dove inst="" inst_commit="" gia=0
   staccati_dal_servizio
   passo "Aggiornamento del sorgente in $RADICE"
   git -C "$RADICE" rev-parse --git-dir >/dev/null 2>&1 || errore "$RADICE non è un clone git: non posso aggiornare"
+  if [ -n "$RAMO" ] && ! ramo_valido "$RAMO"; then errore "ramo «$RAMO» non valido"; fi
   if [ -n "$(git -C "$RADICE" status --porcelain --untracked-files=no)" ]; then
     errore "nel clone ci sono modifiche locali ai file tracciati: salvale o annullale (git status) e rilancia"
   fi
@@ -458,7 +520,20 @@ aggiorna_sorgente() {
     dest="$(git -C "$RADICE" tag -l 'v*' | ultima_versione)"
     [ -n "$dest" ] || errore "nessun tag v* nel repository: per seguire un ramo usa --ramo main"
   fi
-  if [ "$(git -C "$RADICE" rev-parse "$dest^{commit}")" = "$prima" ]; then
+  dest_commit="$(git -C "$RADICE" rev-parse "${dest}^{commit}")" || errore "non leggo il commit di $dest"
+  dove="${RAMO:-$dest}"
+  blocca_se_indietro "$dest_commit" "$dove"
+  if [ -n "$DATI" ] && come_root test -f "$DATI/versione.txt"; then
+    inst="$(come_root cut -d' ' -f1 "$DATI/versione.txt")"
+  fi
+  if [ "$dest_commit" = "$prima" ]; then
+    gia=1
+    if [ -n "$inst" ] && git -C "$RADICE" cat-file -e "${inst}^{commit}" 2>/dev/null; then
+      inst_commit="$(git -C "$RADICE" rev-parse "${inst}^{commit}")"
+      [ "$inst_commit" = "$dest_commit" ] || gia=0
+    fi
+  fi
+  if [ "$gia" -eq 1 ]; then
     di "Già all'ultima versione: $(versione_sorgente)."
     if [ -n "$DATI" ] && come_root test -d "$DATI"; then DA_REF="$prima"; registra_aggiornamento "già aggiornato"; fi
     exit 0
@@ -507,6 +582,23 @@ ferma_server() {
   esac
 }
 
+# Riavvia l'unità già installata, senza riscriverla.
+riavvia_servizio_server() {
+  case "$MODO:$SISTEMA" in
+    locale:Darwin) launchctl kickstart -k "gui/$(id -u)/$ETICHETTA.server" ;;
+    locale:Linux) systemctl --user restart "$SIGLA-server.service" ;;
+    vps:Linux) come_root systemctl restart "$SIGLA.service" ;;
+    *) return 0 ;;
+  esac
+}
+
+riavvia_worker() {
+  case "$SISTEMA" in
+    Darwin) launchctl kickstart -k "gui/$(id -u)/$ETICHETTA.worker" ;;
+    Linux) systemctl --user restart "$SIGLA-worker.service" ;;
+  esac
+}
+
 # Il server nuovo non risponde: binari, interfaccia e database di prima, riavvio, esito 1.
 ripristina_aggiornamento() {
   local motivo="$1" stato="no"
@@ -522,7 +614,11 @@ ripristina_aggiornamento() {
   fi
   torna_sorgente
   if [ "$SENZA_SERVIZIO" -eq 0 ]; then
-    installa_servizio_server >/dev/null
+    if [ "$SOLO_FILE" -eq 1 ]; then
+      riavvia_servizio_server || true
+    else
+      installa_servizio_server >/dev/null
+    fi
     if aspetta_salute; then stato="ok"; fi
   else
     # Senza servizio: prova della versione di prima con un avvio temporaneo, poi si ferma.
@@ -644,7 +740,7 @@ if [ -z "$MODO" ]; then
 fi
 case "$MODO" in locale|vps|worker) ;; *) errore "modo «$MODO» non valido: locale, vps o worker" ;; esac
 
-if [ "$MODO" = "vps" ]; then
+if [ "$MODO" = "vps" ] && [ "$REGISTRA" -eq 0 ]; then
   [ "$SISTEMA" = "Linux" ] || errore "il modo vps vuole Linux"
   if [ ! -d /run/systemd/system ]; then
     if [ "$SENZA_SERVIZIO" -eq 1 ]; then avviso "systemd non è attivo: con --senza-servizio proseguo senza unità di sistema"
@@ -688,6 +784,16 @@ if [ -z "$ASCOLTO" ]; then
   fi
 fi
 
+# --- Registra un'installazione già presente, senza compilare né toccare il servizio ------------
+if [ "$REGISTRA" -eq 1 ]; then
+  [ -n "$RAMO" ] || RAMO="main"
+  salva_scelte
+  di "Installazione registrata in $FILE_SCELTE"
+  di "Non ho compilato, non ho toccato il servizio né il file d'ambiente."
+  di "Per aggiornare: ./installa.sh --aggiorna --si"
+  exit 0
+fi
+
 # --- Solo un biglietto nuovo ---------------------------------------------------------------------
 if [ "$BIGLIETTO_NUOVO" -eq 1 ]; then
   [ -f "$ACCESSO" ] || come_root test -f "$ACCESSO" || errore "nessuna installazione trovata in $DATI"
@@ -707,10 +813,17 @@ export PATH
 # --- Solo la versione ------------------------------------------------------------------------------
 if [ "$SOLO_VERSIONE" -eq 1 ]; then
   INST="$(come_root cat "$DATI/versione.txt" 2>/dev/null || echo "nessuna (manca $DATI/versione.txt)")"
-  REMOTA="$(git -C "$RADICE" ls-remote --tags --refs origin 'v*' 2>/dev/null | sed 's#.*refs/tags/##' | ultima_versione || true)"
-  di "Installata: $INST"
-  di "Sorgente:   $(versione_sorgente) ($RADICE)"
-  di "Pubblicata: ${REMOTA:-non trovata (nessun tag v* su origin o rete assente)}"
+  if [ -n "$RAMO" ]; then
+    REMOTA="$(git -C "$RADICE" ls-remote --heads origin "refs/heads/$RAMO" 2>/dev/null | awk 'NR==1 {print $1}')"
+    di "Installata: $INST"
+    di "Sorgente:   $(versione_sorgente) ($RADICE)"
+    di "Pubblicata: ${REMOTA:-non trovata (ramo $RAMO assente su origin o rete assente)} (ramo $RAMO)"
+  else
+    REMOTA="$(git -C "$RADICE" ls-remote --tags --refs origin 'v*' 2>/dev/null | sed 's#.*refs/tags/##' | ultima_versione || true)"
+    di "Installata: $INST"
+    di "Sorgente:   $(versione_sorgente) ($RADICE)"
+    di "Pubblicata: ${REMOTA:-non trovata (nessun tag v* su origin o rete assente)}"
+  fi
   exit 0
 fi
 
@@ -846,10 +959,23 @@ fi
 passo "Compilazione (release)"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$RADICE/target}"
 if [ "$MODO" = "worker" ]; then PACCHETTI="-p xbot-worker"; else PACCHETTI="-p xbot-server -p xbot-worker"; fi
+# In aggiornamento la build cede la CPU e il disco al server che sta girando.
+basso_se_serve() {
+  if [ "$PASSO2" -eq 1 ] && c_e nice; then
+    if c_e ionice && ionice -c3 true >/dev/null 2>&1; then
+      ionice -c3 nice -n 19 "$@"
+      return
+    fi
+    nice -n 19 "$@"
+    return
+  fi
+  "$@"
+}
+if [ "$PASSO2" -eq 1 ]; then di "Priorità bassa: nice -n 19 e, se c'è, ionice -c3."; fi
 # shellcheck disable=SC2086
 # Le righe «cargo:…» dei build script sono rumore per chi legge l'uscita; pipefail tiene l'esito.
 set +e
-(cd "$RADICE" && cargo build --release --locked $PACCHETTI 2>&1) | grep -v '^ *cargo:'
+(cd "$RADICE" && basso_se_serve cargo build --release --locked $PACCHETTI 2>&1) | grep -v '^ *cargo:'
 ESITO_CARGO="${PIPESTATUS[0]}"
 set -e
 if [ "$ESITO_CARGO" -ne 0 ]; then
@@ -934,7 +1060,7 @@ fi
 # ------------------------------------------------------------------------------------------------
 # 6. File d'ambiente e segreti
 # ------------------------------------------------------------------------------------------------
-if [ "$MODO" != "worker" ]; then
+if [ "$MODO" != "worker" ] && [ "$SOLO_FILE" -eq 0 ]; then
   passo "Impostazioni in $CONFIG"
   if ! come_root test -f "$CONFIG"; then
     if [ "$MODO" = "vps" ]; then
@@ -1106,6 +1232,10 @@ if [ "$MODO" != "worker" ]; then
       SOSTITUISCI=1 come_servizio "$PREFISSO/bin/xbot-avvia" >>"$DATI/log/avvio-prova.log" 2>&1 &
       PID_PROVA=$!
     fi
+  elif [ "$SOLO_FILE" -eq 1 ]; then
+    di "Riavvio del servizio: l'unità e il file d'ambiente restano."
+    riavvia_servizio_server || ripristina_aggiornamento "il servizio non si riavvia"
+    di "Servizio riavviato."
   else
     installa_servizio_server
     di "Servizio: $SERVIZIO_SERVER"
@@ -1146,7 +1276,8 @@ if [ "$MODO" != "worker" ] && [ "${SALTA_VERIFICA:-0}" -eq 0 ]; then
       B=""
     fi
     if [ -f "$WORKER_DIR/credenziale.json" ] && [ "$SENZA_SERVIZIO" -eq 0 ]; then
-      installa_servizio_worker
+      if [ "$SOLO_FILE" -eq 1 ]; then riavvia_worker || true
+      else installa_servizio_worker; fi
       di "Lavoratore: ${SERVIZIO_WORKER:-servizio non installato}"
     fi
   fi
@@ -1163,7 +1294,11 @@ if [ "$MODO" = "worker" ]; then
     [ -n "$BIGLIETTO" ] || errore "serve il biglietto (--biglietto)"
     printf '%s\n' "$BIGLIETTO" | "$PREFISSO/bin/xbot-worker" enroll "$URL_SERVER" - --nome "$(hostname -s 2>/dev/null || echo computer)" --cartella "$WORKER_DIR"
   fi
-  if [ "$SENZA_SERVIZIO" -eq 0 ]; then installa_servizio_worker; di "Servizio: $SERVIZIO_WORKER"; fi
+  if [ "$SENZA_SERVIZIO" -eq 0 ]; then
+    if [ "$SOLO_FILE" -eq 1 ]; then riavvia_worker || true
+    else installa_servizio_worker; fi
+    di "Servizio: ${SERVIZIO_WORKER:-riavviato}"
+  fi
   "$PREFISSO/bin/xbot-worker" client 2>/dev/null | python3 -c 'import json,sys
 try: print("Client trovati: " + (", ".join(p.get("id", "?") for p in json.load(sys.stdin)) or "nessuno"))
 except Exception: pass' || true
@@ -1179,15 +1314,20 @@ fi
 
 # Versione in opera, scelte per --aggiorna, modo di aggiornamento.
 passo "Versione e aggiornamenti"
-if [ "$MODO" != "worker" ]; then
+if [ "$MODO" != "worker" ] && [ "$SOLO_FILE" -eq 0 ]; then
   imposta XBOT_SORGENTE "$RADICE"
   imposta XBOT_VERSIONE_FILE "$DATI/versione.txt"
   REPO_ORIGIN="$(git -C "$RADICE" remote get-url origin 2>/dev/null | sed -nE 's#.*github\.com[:/]([^/]+/[^/.]+)(\.git)?$#\1#p')"
   [ -z "$REPO_ORIGIN" ] || imposta_se_manca XBOT_REPO "$REPO_ORIGIN"
+  if [ -n "$RAMO" ]; then imposta_se_manca XBOT_AGGIORNAMENTO_SORGENTE "ramo"; imposta_se_manca XBOT_RAMO "$RAMO"; fi
 fi
 come_root mkdir -p "$DATI"
 scrivi_versione
-applica_modo_aggiornamento
+if [ "$SOLO_FILE" -eq 0 ]; then
+  applica_modo_aggiornamento
+else
+  di "Unità di servizio e file d'ambiente non modificati."
+fi
 salva_scelte
 di "Versione: $(come_root cat "$DATI/versione.txt")"
 [ "$PASSO2" -eq 0 ] || registra_aggiornamento "ok"
@@ -1195,7 +1335,7 @@ di "Versione: $(come_root cat "$DATI/versione.txt")"
 # ------------------------------------------------------------------------------------------------
 # 10. Proxy HTTPS (solo vps con dominio): si stampa, non si tocca un Caddy esistente
 # ------------------------------------------------------------------------------------------------
-if [ "$MODO" = "vps" ] && [ -n "$DOMINIO" ]; then
+if [ "$MODO" = "vps" ] && [ -n "$DOMINIO" ] && [ "$SOLO_FILE" -eq 0 ]; then
   passo "Proxy HTTPS (Caddy)"
   BLOCCO="$(dirname "$CONFIG")/Caddyfile.$SIGLA"
   riempi "$RADICE/ops/caddy/Caddyfile.esempio" "$BLOCCO" 0 644

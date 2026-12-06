@@ -61,6 +61,9 @@ Opzioni utili:
 | `--senza-servizio` | nessun LaunchAgent o systemd (anche su un Linux senza systemd, per esempio un contenitore): il server parte solo per la verifica e poi si ferma |
 | `--senza-worker` | (locale) non collega il lavoratore di questo computer |
 | `--senza-claude` | crea l'utente anche se `claude` non è nel PATH del servizio |
+| `--ramo <ramo>` | segue il ramo (predefinito in aggiornamento: `main`) invece dell'ultimo tag |
+| `--con-servizio` | con `--aggiorna`: riscrive anche l'unità di servizio e il file d'ambiente |
+| `--registra` | scrive `.git/xbot-installa.conf` e termina, senza compilare né riavviare |
 | `--aggiornamento auto\|avvisa\|no` | come arrivano gli aggiornamenti (vedi la sezione 7) |
 | `--con-voce` | crea il venv di faster-whisper (scarica da PyPI) |
 | `--installa-rust` | installa Rust con rustup se manca (scarica da sh.rustup.rs) |
@@ -157,18 +160,79 @@ computer senza scriverlo in file condivisi.
 
 ## 7. Aggiornare
 
-Ogni versione pubblicata è un tag `vAAAA.MM.GG` (o `vAAAA.MM.GG.N`) del repository.
+Il predefinito segue il ramo `main` di `AndyTrust/XBot`. I tag `vAAAA.MM.GG` restano se nel file
+d'ambiente `XBOT_AGGIORNAMENTO_SORGENTE=release` e nel clone non c'è `S_RAMO`.
 
-- Versione in opera e ultima pubblicata: `./installa.sh --versione`.
+- Versione in opera e commit in testa al ramo: `./installa.sh --versione` (con `S_RAMO` usa
+  `git ls-remote`, senza clonare).
 - Aggiornare adesso, dalla cartella del clone: `./installa.sh --aggiorna --si`. Lo script fa
-  `git fetch --tags`, passa all'ultimo tag `v*` (con `--ramo main` segue il ramo), compila, tiene
-  una copia dei programmi di prima (`<prefisso>/bin/*.precedente`, `web.precedente`,
-  `voce.precedente`) e una del database, sostituisce, riavvia il servizio e aspetta `salute` fino a
-  30 secondi. Se la compilazione fallisce non sostituisce niente; se il server nuovo non risponde
-  rimette programmi, interfaccia e database di prima e riavvia. In tutti e due i casi esce con
-  esito 1 e il clone torna alla versione di prima.
+  `git fetch`, passa al ramo ricordato (`S_RAMO`, di solito `main`) o all'ultimo tag `v*` se il
+  ramo non c'è. Prima controlla che il commit in opera sia un antenato di quello nuovo: se il
+  clone o `versione.txt` hanno commit che non sono sul ramo, esce con «aggiornamento bloccato» e
+  non sostituisce niente. Poi compila a bassa priorità (`nice -n 19` e `ionice -c3` se ci sono),
+  tiene una copia dei programmi di prima (`<prefisso>/bin/*.precedente`, `web.precedente`,
+  `voce.precedente`) e una del database, sostituisce binari, `web/` e `voce/`, riavvia il servizio
+  già installato e aspetta `salute` fino a 30 secondi. L'unità di servizio e il file d'ambiente
+  restano. `--con-servizio` li riscrive, come faceva l'aggiornamento intero. Se la compilazione
+  fallisce non sostituisce niente; se il server nuovo non risponde rimette programmi, interfaccia
+  e database di prima e riavvia. In tutti e due i casi esce con esito 1 e il clone torna alla
+  versione di prima. In `versione.txt` scrive l'hash intero del commit, non solo le prime cifre.
+- Un'installazione già presente, senza rifarla, si registra così (niente compilazione, niente
+  riavvio). Il file `.git/xbot-installa.conf` del clone contiene, per la VPS:
+
+```
+S_MODO=vps
+S_NOME=XBot
+S_RAMO=main
+S_PREFISSO=/opt/xbot
+S_DATI=/var/lib/xbot
+S_CONFIG=/etc/xbot/xbot.env
+S_MODO_AGG=avvisa
+```
+
+  Lo stesso risultato, dalla cartella del clone:
+
+```bash
+./installa.sh --registra --modo vps --nome XBot --ramo main \
+  --prefisso /opt/xbot --dati /var/lib/xbot --config /etc/xbot/xbot.env \
+  --aggiornamento avvisa --si
+```
+
+- Nel file d'ambiente del server, perché il tasto guardi `main` e non le release:
+
+```
+XBOT_AGGIORNAMENTO_SORGENTE=ramo
+XBOT_RAMO=main
+```
+
+  Poi riavviare il servizio. Il tasto «Aggiorna ora» usa `XBOT_AGGIORNA_COMANDO` già impostato
+  (`installa.sh --aggiorna --si`): il ramo lo legge da `S_RAMO`.
 - Le opzioni dell'installazione si ricordano (in `.git/xbot-installa.conf` del clone): per
   aggiornare non vanno ripetute.
+- Avviso immediato di un push su `main`, senza installare. Il server espone
+  `POST /api/v1/aggiornamenti/webhook-github`. Senza `XBOT_GITHUB_WEBHOOK_SECRET` risponde 404.
+  Generare il segreto sul server e metterlo solo in `/etc/xbot/xbot.env` (non nel repository):
+
+```bash
+openssl rand -hex 32
+```
+
+  In GitHub, sul repository AndyTrust/XBot: Settings, Webhooks, Add webhook. Payload URL
+  `https://<dominio>/api/v1/aggiornamenti/webhook-github`. Content type `application/json`.
+  Secret: lo stesso valore di `XBOT_GITHUB_WEBHOOK_SECRET`. SSL verification attiva. Eventi:
+  solo «Just the push event». Il server accetta il push su `refs/heads/main` di quel repository
+  (e il ping di prova), verifica la firma `X-Hub-Signature-256` e segna «nuova versione
+  disponibile». Non lancia `installa.sh` e non riavvia niente: si aggiorna col tasto.
+  Se il sito è già dietro il proxy, il percorso è già raggiungibile. Per esporre solo quel
+  percorso, un blocco Caddy possibile è questo. Non va applicato da qui: lo sistema Andrea o
+  Grok dopo il suo ok.
+
+```
+bot.example.org {
+	@webhook path /api/v1/aggiornamenti/webhook-github
+	reverse_proxy @webhook 127.0.0.1:8787
+}
+```
 - Modo automatico: `./installa.sh --aggiornamento auto` installa un job launchd (macOS) o un timer
   systemd (Linux) che ogni giorno alle 04:00 lancia `installa.sh --aggiorna --si`.
   `--aggiornamento avvisa` (predefinito) lascia solo l'avviso nell'app; `--aggiornamento no` toglie

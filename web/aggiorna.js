@@ -1,13 +1,14 @@
-// Aggiornamenti per chi installa (CONTRATTO-GITHUB sez. E): controllo all'avvio e ogni 6 ore con
-// GET /aggiornamenti, avviso discreto nella barra (mai con modo «no»), «Aggiorna ora» con
-// POST /aggiornamenti/avvia e attesa del riavvio, service worker con la cache legata a
-// `versione_installata` di GET /salute (cache nuova a ogni versione, le vecchie le toglie `activate`).
+// Aggiornamenti per chi installa: controllo all'avvio e ogni minuto con GET /aggiornamenti
+// (GitHub resta in cache 6 ore sul server; un push invalida la cache). Avviso discreto nella
+// barra solo se l'aggiornamento è davvero disponibile (mai con modo «no», mai se è bloccato).
+// «Aggiorna ora» con POST /aggiornamenti/avvia e attesa del riavvio. Il service worker lega la
+// cache a `versione_installata` di GET /salute.
 
 import { chiama } from './api.js';
 import { icona } from './icone.js';
 import { avvisa, el } from './util.js';
 
-const SEI_ORE = 6 * 3600 * 1000;
+const OGNI_MINUTO = 60 * 1000;
 const OGNI_5_S = 5000;
 const TRE_MINUTI = 3 * 60 * 1000;
 
@@ -55,10 +56,10 @@ export async function preparaVersione() {
   return s;
 }
 
-/** Un controllo: GET /aggiornamenti e, a parte, una versione cambiata sotto i piedi (modo «auto»). */
-export async function controlla() {
+/** Un controllo. Con `forza` aggiunge `?forza=1` («Controlla adesso»). */
+export async function controlla(forza = false) {
   try {
-    agg.dati = await chiama('GET', '/aggiornamenti');
+    agg.dati = await chiama('GET', `/aggiornamenti${forza ? '?forza=1' : ''}`);
     agg.errore = null;
   } catch (e) {
     agg.errore = e;
@@ -73,13 +74,13 @@ export async function controlla() {
   return agg;
 }
 
-/** Dopo l'accesso, una volta sola: controllo subito e poi ogni 6 ore. */
+/** Dopo l'accesso, una volta sola: controllo subito e poi ogni minuto. */
 export function avviaControlli({ apri } = {}) {
   if (apri) apriSezione = apri;
   if (avviato) return;
   avviato = true;
   controlla();
-  setInterval(controlla, SEI_ORE);
+  setInterval(() => controlla(false), OGNI_MINUTO);
 }
 
 /** L'avviso in fondo alla barra: versione nuova da installare, oppure già installata e da ricaricare. */
@@ -87,13 +88,17 @@ export function disegnaAvviso() {
   let n = document.getElementById('avviso-aggiornamento');
   const d = agg.dati;
   const ricarica = Boolean(agg.installataNuova);
-  const mostra = ricarica || (d?.disponibile === true && d.modo !== 'no');
+  const mostra = ricarica || (d?.disponibile === true && d.bloccato !== true && d.modo !== 'no');
   if (!mostra) { n?.remove(); return; }
   if (!n) {
     n = el('button.avviso-aggiornamento', { type: 'button', id: 'avviso-aggiornamento' });
     document.querySelector('#barra .barra-piede')?.before(n);
   }
-  const testo = ricarica ? 'Versione nuova installata: ricarica' : `Aggiornamento disponibile: ${d.versione_remota || 'nuova versione'}`;
+  const corto = (v) => {
+    const p = String(v || '').split(/\s+/)[0];
+    return /^[0-9a-f]{8,}$/i.test(p) ? p.slice(0, 7) : (p || 'nuova versione');
+  };
+  const testo = ricarica ? 'Versione nuova installata: ricarica' : `Aggiornamento disponibile: ${corto(d.versione_remota)}`;
   n.replaceChildren(icona('aggiorna', 15), el('span', {}, testo));
   n.title = testo;
   n.onclick = ricarica ? () => location.reload() : () => apriSezione();

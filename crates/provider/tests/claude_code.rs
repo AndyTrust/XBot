@@ -136,6 +136,56 @@ async fn resume_strumento_e_fallimento() {
     assert!(testo.contains("credenziali mancanti"), "{testo}");
 }
 
+/// Un nuovo accesso di Claude Code sulla VPS può cancellare le sessioni salvate: `--resume`
+/// su un id sparito deve ripiegare da sola su una sessione nuova, con un avviso in chat,
+/// invece di fallire il turno (e ritentarlo sempre allo stesso modo ai turni dopo).
+#[tokio::test]
+async fn resume_su_sessione_sparita_ripiega_su_una_nuova() {
+    let c = adattatore();
+    let mut r = richiesta("ciao [sessione_sconosciuta]");
+    r.sessione_esterna_id = Some("sessione-sparita".into());
+    let v = raccogli(&c, r).await;
+    assert!(
+        v.iter()
+            .any(|e| matches!(e, EventoTurno::Avviso(t) if t.contains("riparto da una nuova"))),
+        "nessun avviso di ripiego: {v:?}"
+    );
+    assert!(
+        !v.iter().any(|e| matches!(e, EventoTurno::Fallito { .. })),
+        "il turno non doveva fallire: {v:?}"
+    );
+    let Some(EventoTurno::Avviato {
+        sessione_esterna_id: Some(nuova_sid),
+    }) = v.iter().find(|e| matches!(e, EventoTurno::Avviato { .. }))
+    else {
+        panic!("nessun avvio dopo il ripiego: {v:?}");
+    };
+    assert_ne!(nuova_sid, "sessione-sparita", "l'id esterno va cambiato");
+    let atteso: String = "ciao [sessione_sconosciuta]".chars().rev().collect();
+    assert!(v.contains(&EventoTurno::TestoCompleto(atteso)));
+}
+
+/// Se anche il ripiego trova la stessa sessione sconosciuta (il client è proprio rotto), un
+/// solo tentativo basta: il turno fallisce invece di ritentare all'infinito.
+#[tokio::test]
+async fn ripiego_tentato_una_volta_sola() {
+    let c = adattatore();
+    let mut r = richiesta("ciao [sessione_sempre_sconosciuta]");
+    r.sessione_esterna_id = Some("sessione-sparita".into());
+    let v = raccogli(&c, r).await;
+    assert_eq!(
+        v.iter()
+            .filter(|e| matches!(e, EventoTurno::Avviso(t) if t.contains("riparto da una nuova")))
+            .count(),
+        1,
+        "un solo avviso di ripiego: {v:?}"
+    );
+    assert!(matches!(
+        v.last(),
+        Some(EventoTurno::Fallito { codice, .. }) if codice == "processo_uscito"
+    ));
+}
+
 #[tokio::test]
 async fn interruzione_ferma_il_processo() {
     let c = adattatore();

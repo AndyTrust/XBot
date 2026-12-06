@@ -55,16 +55,34 @@ pub fn nome_bot() -> String {
 /// La versione in opera: la prima parola di `XBOT_VERSIONE_FILE` (predefinito
 /// `<dati>/versione.txt`, scritto da `installa.sh`), altrimenti la versione di Cargo.
 pub fn versione_installata(dati: &std::path::Path) -> String {
+    dettaglio_versione(dati).0
+}
+
+/// La versione in opera e, se c'è, la data scritta dopo (`<id> <AAAA-MM-GG HH:MM>`).
+pub fn dettaglio_versione(dati: &std::path::Path) -> (String, Option<String>) {
     let file = std::env::var_os("XBOT_VERSIONE_FILE")
         .filter(|f| !f.is_empty())
         .map_or_else(|| dati.join("versione.txt"), std::path::PathBuf::from);
-    versione_da_testo(&std::fs::read_to_string(file).unwrap_or_default())
-        .unwrap_or_else(|| VERSIONE.to_string())
+    parti_versione(&std::fs::read_to_string(file).unwrap_or_default())
+        .unwrap_or_else(|| (VERSIONE.to_string(), None))
 }
 
 /// La prima parola del testo di `versione.txt` (`<tag o hash> <AAAA-MM-GG HH:MM>`).
 pub fn versione_da_testo(t: &str) -> Option<String> {
-    t.split_whitespace().next().map(str::to_string)
+    parti_versione(t).map(|(id, _)| id)
+}
+
+/// Id e data di una riga `versione.txt`. `None` se la riga è vuota.
+pub fn parti_versione(t: &str) -> Option<(String, Option<String>)> {
+    let mut pezzi = t.split_whitespace();
+    let id = pezzi.next()?;
+    let resto: Vec<&str> = pezzi.collect();
+    let data = if resto.is_empty() {
+        None
+    } else {
+        Some(resto.join(" "))
+    };
+    Some((id.to_string(), data))
 }
 
 /// La cartella di XBot nella casa dell'utente (`~/.xbot`): base dei predefiniti del
@@ -91,6 +109,12 @@ mod test {
         assert_eq!(
             versione_da_testo("v2026.10.25 2026-10-25 17:40\n").as_deref(),
             Some("v2026.10.25")
+        );
+        assert_eq!(
+            parti_versione("abc1234 2026-10-25 17:40\n")
+                .as_ref()
+                .map(|(id, data)| (id.as_str(), data.as_deref())),
+            Some(("abc1234", Some("2026-10-25 17:40")))
         );
         assert_eq!(versione_da_testo("  \n"), None);
         let dir = std::env::temp_dir().join(format!("xbot-versione-{}", nuovo_id()));

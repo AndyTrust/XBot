@@ -49,6 +49,10 @@ const MODI = {
   no: 'Spento: nessun avviso, nessun aggiornamento',
 };
 const breve = (v) => (v ? String(v).split(/\s+/)[0] : '—');
+const corto = (v) => {
+  const p = breve(v);
+  return /^[0-9a-f]{8,}$/i.test(p) ? p.slice(0, 7) : p;
+};
 
 /** Il riquadro dell'aggiornamento dell'installazione (GET /aggiornamenti). */
 function riquadroAggiornamento(ridisegna) {
@@ -59,21 +63,25 @@ function riquadroAggiornamento(ridisegna) {
     righe.push(coppia('Stato', el('span', {}, e?.stato === 404 ? 'Questo server non controlla gli aggiornamenti.'
       : e ? 'Controllo non riuscito: il server non risponde.' : 'Controllo in corso…')));
   } else {
-    const stato = d.disponibile === true ? `Disponibile ${breve(d.versione_remota)}`
+    const stato = d.bloccato ? (d.messaggio || 'Aggiornamento bloccato')
+      : d.disponibile === true ? `Disponibile ${corto(d.versione_remota)}`
       : d.disponibile === false ? 'Già all\'ultima versione' : `Non verificato${d.errore ? `: ${d.errore}` : ''}`;
+    const etichettaRemota = d.sorgente === 'ramo' ? `Su ${d.ramo || 'main'}` : 'Ultima pubblicata';
     righe.push(
-      coppia('Installata', el('strong', {}, breve(d.versione_installata || agg.installata)), d.versione_installata?.includes(' ') ? d.versione_installata.split(/\s+/).slice(1).join(' ') : null),
-      coppia('Ultima pubblicata', el('span', {}, d.versione_remota ? breve(d.versione_remota) : '—')),
+      coppia('Installata', el('strong', {}, corto(d.versione_installata || agg.installata)), d.data_installata || (d.versione_installata?.includes(' ') ? d.versione_installata.split(/\s+/).slice(1).join(' ') : null)),
+      coppia(etichettaRemota, el('span', {}, d.versione_remota ? corto(d.versione_remota) : '—'), d.data_remota || null),
+      d.autore ? coppia('Autore', el('span', {}, d.autore)) : null,
+      d.messaggio_commit ? coppia('Messaggio', el('span', {}, d.messaggio_commit)) : null,
       coppia('Stato', el('span', {}, stato)),
-      d.note_url ? coppia('Novità', el('a', { href: d.note_url, target: '_blank', rel: 'noopener' }, 'Leggi le note della versione')) : null,
+      d.note_url ? coppia('Novità', el('a', { href: d.note_url, target: '_blank', rel: 'noopener' }, d.sorgente === 'ramo' ? 'Apri il commit' : 'Leggi le note della versione')) : null,
       coppia('Controllato', el('span', {}, d.controllato_ms ? quandoBreve(d.controllato_ms) : '—')),
       coppia('Modo', el('span', {}, MODI[d.modo] || d.modo || '—'), 'Si cambia sul server: installa.sh --aggiornamento auto | avvisa | no'));
   }
   if (agg.installataNuova) righe.push(coppia('Installata ora', el('button.tasto.piccolo', { type: 'button', onclick: () => location.reload() }, `Ricarica (${breve(agg.installataNuova)})`)));
-  const puo = d?.disponibile === true && d.modo !== 'no' && !agg.installataNuova;
+  const puo = d?.disponibile === true && d.bloccato !== true && d.modo !== 'no' && !agg.installataNuova;
   righe.push(el('div.riga-tasti', {},
     puo ? el('button.tasto', { type: 'button', disabled: agg.inCorso, onclick: () => aggiornaOra(ridisegna) }, agg.inCorso ? 'Aggiornamento in corso…' : 'Aggiorna ora') : null,
-    el('button.tasto.piccolo', { type: 'button', onclick: async () => { await controllaServer(); ridisegna(); } }, 'Controlla adesso')));
+    el('button.tasto.piccolo', { type: 'button', onclick: async () => { await controllaServer(true); ridisegna(); } }, 'Controlla adesso')));
   return [el('div.riquadro-titolo', {}, 'Aggiornamento'), el('div.riquadro', {}, righe)];
 }
 

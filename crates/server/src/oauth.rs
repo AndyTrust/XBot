@@ -252,6 +252,7 @@ pub async fn ritorno(
     tentativi: &Tentativi,
     codice: &str,
     state: &str,
+    iss: Option<&str>,
 ) -> Risposta<String> {
     let t = tentativi.prendi(state).ok_or_else(|| {
         Errore::nuovo(
@@ -261,7 +262,7 @@ pub async fn ritorno(
     })?;
     let r = t
         .gestore
-        .exchange_code_for_token(codice, state)
+        .exchange_code_for_token_with_issuer(codice, state, iss)
         .await
         .map_err(|e| fallito(format!("scambio del codice rifiutato: {e}")))?;
     let token = token_da(&r, None)?;
