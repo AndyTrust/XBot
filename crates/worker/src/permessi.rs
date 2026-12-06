@@ -21,7 +21,8 @@ use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::net::{UnixListener, UnixStream};
+
+use crate::tubo;
 use tokio::sync::oneshot;
 use xbot_core::{Errore, Risposta};
 
@@ -66,17 +67,27 @@ fn blocca<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     }
 }
 
-/// Il socket sotto la cartella; se il percorso è troppo lungo (104 byte su macOS), in `/tmp`.
+/// Il socket sotto la cartella. Se il percorso è troppo lungo (104 byte su macOS,
+/// 240 su Windows) va in una cartella temporanea.
 pub fn percorso_socket(cartella: &Path) -> PathBuf {
     let p = cartella.join("xbot.sock");
-    if p.as_os_str().len() < 100 {
+    let limite = if cfg!(windows) { 240 } else { 100 };
+    if p.as_os_str().len() < limite {
         return p;
     }
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for b in p.to_string_lossy().bytes() {
         h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
     }
-    PathBuf::from(format!("/tmp/xbot-worker-{h:016x}.sock"))
+    let nome = format!("xbot-worker-{h:016x}.sock");
+    #[cfg(unix)]
+    {
+        PathBuf::from(format!("/tmp/{nome}"))
+    }
+    #[cfg(windows)]
+    {
+        std::env::temp_dir().join(nome)
+    }
 }
 
 pub fn consenti(input: &Value) -> Value {
@@ -103,6 +114,10 @@ fn accorcia(v: &Value) -> Value {
     }
 }
 
+fn nome_macchina() -> &'static str {
+    if cfg!(windows) { "windows" } else { "mac" }
+}
+
 /// Tipo e carico della richiesta, nella forma di `mcp_interno::permesso` del server.
 pub fn carico_di(nome: &str, input: &Value, turno_id: Option<&str>) -> (String, Value) {
     let campo = |k: &str| input.get(k).and_then(Value::as_str).map(str::to_string);
@@ -123,7 +138,7 @@ pub fn carico_di(nome: &str, input: &Value, turno_id: Option<&str>) -> (String, 
     let carico = json!({
         "azione": azione, "destinatario": nome, "risorsa": risorsa, "strumento": nome,
         "comando": input.get("command"), "descrizione": input.get("description"),
-        "input": accorcia(input), "turno_id": turno_id, "macchina": "mac",
+        "input": accorcia(input), "turno_id": turno_id, "macchina": nome_macchina(),
     });
     (tipo.to_string(), carico)
 }
@@ -302,25 +317,19 @@ pub async fn avvia(p: Arc<Permessi>) -> Risposta<()> {
         std::fs::create_dir_all(d)
             .map_err(|e| Errore::interno(format!("cartella del socket: {e}")))?;
     }
-    if sock.exists() {
-        if UnixStream::connect(&sock).await.is_ok() {
-            return Err(Errore::interno(format!(
-                "socket {} già in uso da un altro lavoratore",
-                sock.display()
-            )));
-        }
-        let _ = std::fs::remove_file(&sock);
+    if tubo::occupato(&sock).await {
+        return Err(Errore::interno(format!(
+            "socket {} già in uso da un altro lavoratore",
+            sock.display()
+        )));
     }
-    let ascolto = UnixListener::bind(&sock)
+    let ascolto = tubo::ascolta(&sock)
+        .await
         .map_err(|e| Errore::interno(format!("socket {}: {e}", sock.display())))?;
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&sock, std::fs::Permissions::from_mode(0o600));
-    }
     tokio::spawn(async move {
         loop {
-            match ascolto.accept().await {
-                Ok((flusso, _)) => {
+            match ascolto.accetta().await {
+                Ok(flusso) => {
                     let p = p.clone();
                     tokio::spawn(async move { servi(p, flusso).await });
                 }
@@ -334,7 +343,7 @@ pub async fn avvia(p: Arc<Permessi>) -> Risposta<()> {
     Ok(())
 }
 
-async fn servi(p: Arc<Permessi>, flusso: UnixStream) {
+async fn servi(p: Arc<Permessi>, flusso: tubo::Stream) {
     let (lettura, scrittura) = flusso.into_split();
     let mut lettura = BufReader::new(lettura);
     let mut riga = String::new();
@@ -454,7 +463,7 @@ pub async fn ponte(
     sessione: Option<&str>,
 ) -> Risposta<()> {
     let gettone = std::env::var(VARIABILE_GETTONE).unwrap_or_default();
-    let flusso = UnixStream::connect(socket)
+    let flusso = tubo::collega(socket)
         .await
         .map_err(|e| Errore::interno(format!("socket {}: {e}", socket.display())))?;
     let (mut dal, mut al) = flusso.into_split();
@@ -481,6 +490,7 @@ pub async fn ponte(
 #[cfg(test)]
 mod test {
     use super::*;
+    use tokio::net::UnixStream;
     use tokio::sync::mpsc;
 
     async fn scrivi(s: &mut tokio::net::unix::OwnedWriteHalf, v: Value) {

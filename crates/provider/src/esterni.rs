@@ -7,8 +7,6 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
-use nix::sys::signal::{Signal, kill};
-use nix::unistd::Pid;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::{mpsc, oneshot};
@@ -81,13 +79,31 @@ pub fn testo_del_turno(r: &RichiestaTurno) -> String {
     t.replace('\0', "")
 }
 
+/// Nomi da provare nel `PATH`. Su Windows prima `nome.exe`: `CreateProcess` non lancia i `.cmd`.
+pub fn nomi_eseguibile(nome: &str, windows: bool) -> Vec<String> {
+    if windows && Path::new(nome).extension().is_none() {
+        vec![format!("{nome}.exe"), nome.to_string()]
+    } else {
+        vec![nome.to_string()]
+    }
+}
+
 /// Cerca il primo dei programmi nel `PATH` (senza shell).
 pub fn trova_nel_path(nomi: &[&str]) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     let cartelle: Vec<PathBuf> = std::env::split_paths(&path).collect();
-    nomi.iter()
-        .flat_map(|n| cartelle.iter().map(move |d| d.join(n)))
-        .find(|p| p.is_file())
+    let windows = cfg!(windows);
+    for nome in nomi {
+        for variante in nomi_eseguibile(nome, windows) {
+            for d in &cartelle {
+                let p = d.join(&variante);
+                if p.is_file() {
+                    return Some(p);
+                }
+            }
+        }
+    }
+    None
 }
 
 /// Toglie i caratteri invisibili e gli spazi doppi (le etichette di `agent --list-models`).
@@ -260,23 +276,8 @@ pub async fn avvia<T: Traduttore>(
     })
 }
 
-fn segnale(pid: Option<u32>, s: Signal) {
-    if let Some(p) = pid.and_then(|p| i32::try_from(p).ok())
-        && let Err(e) = kill(Pid::from_raw(p), s)
-    {
-        tracing::debug!(pid = p, errore = %e, "segnale non consegnato");
-    }
-}
-
-/// SIGTERM, poi SIGKILL se dopo `attesa` il processo è ancora vivo.
 async fn ferma(figlio: &mut Child, attesa: Duration) {
-    segnale(figlio.id(), Signal::SIGTERM);
-    if tokio::time::timeout(attesa, figlio.wait()).await.is_err() {
-        tracing::warn!(pid = ?figlio.id(), "il client non si ferma: SIGKILL");
-        if let Err(e) = figlio.kill().await {
-            tracing::warn!(errore = %e, "SIGKILL fallito");
-        }
-    }
+    crate::caldi::ferma(figlio, attesa).await;
 }
 
 enum Esito {
@@ -530,6 +531,13 @@ mod test {
             pulisci_etichetta("Grok 4.7  Low Fast\u{200b}\u{200b}"),
             "Grok 4.7 Low Fast"
         );
+    }
+
+    #[test]
+    fn nomi_eseguibile_windows() {
+        assert_eq!(nomi_eseguibile("claude", false), ["claude"]);
+        assert_eq!(nomi_eseguibile("claude", true), ["claude.exe", "claude"]);
+        assert_eq!(nomi_eseguibile("claude.exe", true), ["claude.exe"]);
     }
 
     #[test]

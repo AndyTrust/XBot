@@ -14,11 +14,9 @@ use xbot_provider::{
 use crate::protocollo::{ModelloMacchina, ProviderMacchina};
 
 /// Cerca un programma nel `PATH` (senza shell: in zsh un nome può essere una funzione).
+/// Su Windows prova anche `nome.exe`.
 pub fn nel_path(nome: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
-        .map(|d| d.join(nome))
-        .find(|p| p.is_file())
+    xbot_provider::esterni::trova_nel_path(&[nome])
 }
 
 async fn uscita_di(programma: &Path, argomenti: &[&str], attesa: Duration) -> Option<String> {

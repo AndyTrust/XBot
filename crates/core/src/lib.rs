@@ -70,7 +70,10 @@ pub fn versione_da_testo(t: &str) -> Option<String> {
 /// La cartella di XBot nella casa dell'utente (`~/.xbot`): base dei predefiniti del
 /// lavoratore e dei provider quando `XBOT_DATI` non c'è.
 pub fn cartella_casa() -> std::path::PathBuf {
+    // Su Windows la casa è `USERPROFILE`: `HOME` spesso non c'è.
     std::env::var_os("HOME")
+        .filter(|p| !p.is_empty())
+        .or_else(|| std::env::var_os("USERPROFILE").filter(|p| !p.is_empty()))
         .map_or_else(std::env::temp_dir, std::path::PathBuf::from)
         .join(".xbot")
 }

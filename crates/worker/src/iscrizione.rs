@@ -10,8 +10,20 @@ use xbot_core::{Errore, Risposta, ora_ms};
 use crate::credenziale::{Credenziale, file_credenziale, nuova_chiave};
 use crate::protocollo::ProviderMacchina;
 
-/// Le capacità del Mac.
-pub const CAPACITA: [&str; 3] = ["turni", "chrome", "file"];
+/// Capacità dichiarate a `enroll`. Su Windows non c'è `chrome`: è il browser del Mac.
+pub fn capacita_per(os: &str) -> &'static [&'static str] {
+    if os == "windows" {
+        &["turni", "file"]
+    } else {
+        &["turni", "chrome", "file"]
+    }
+}
+
+/// `genere` di `POST /macchine/collega`. Il server accetta `windows`.
+/// Gli altri sistemi restano `mac`, come prima (anche il lavoratore Linux).
+pub fn genere_per(os: &str) -> &'static str {
+    if os == "windows" { "windows" } else { "mac" }
+}
 
 #[derive(Deserialize)]
 struct RispostaCollega {
@@ -27,7 +39,7 @@ pub struct Iscrizione<'a> {
     pub provider: Vec<ProviderMacchina>,
 }
 
-/// Collega il Mac e salva la credenziale in `<cartella>/credenziale.json`.
+/// Collega il computer e salva la credenziale in `<cartella>/credenziale.json`.
 pub async fn iscrivi(cartella: &Path, i: Iscrizione<'_>) -> Risposta<Credenziale> {
     let url = i.url.trim_end_matches('/').to_string();
     if !(url.starts_with("https://") || url.starts_with("http://")) {
@@ -37,13 +49,13 @@ pub async fn iscrivi(cartella: &Path, i: Iscrizione<'_>) -> Risposta<Credenziale
     let corpo = json!({
         "biglietto": i.biglietto,
         "nome": i.nome,
-        "genere": "mac",
+        "genere": genere_per(std::env::consts::OS),
         "os": std::env::consts::OS,
         "arch": std::env::consts::ARCH,
         "versione_lavoratore": crate::VERSIONE,
         "chiave_pubblica": pubblica,
         "posti": i.posti,
-        "capacita": CAPACITA,
+        "capacita": capacita_per(std::env::consts::OS),
         "provider": i.provider,
     });
     let cliente = reqwest::Client::builder()
@@ -77,4 +89,22 @@ pub async fn iscrivi(cartella: &Path, i: Iscrizione<'_>) -> Risposta<Credenziale
     };
     c.salva(&file_credenziale(cartella))?;
     Ok(c)
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    #[test]
+    fn genere_e_capacita_per_sistema() {
+        assert_eq!(genere_per("windows"), "windows");
+        assert_eq!(genere_per("linux"), "mac");
+        assert_eq!(genere_per("macos"), "mac");
+        assert_eq!(capacita_per("windows"), ["turni", "file"]);
+        assert_eq!(capacita_per("macos"), ["turni", "chrome", "file"]);
+        assert!(
+            !capacita_per("windows").contains(&"chrome"),
+            "chrome resta sul Mac"
+        );
+    }
 }

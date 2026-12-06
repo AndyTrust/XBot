@@ -300,13 +300,24 @@ async fn spedisci(ws: &mut Option<Ws>, righe: Vec<String>) {
 }
 
 /// Il collegamento `bin/claude-mcp-utente` → questo eseguibile (per i turni con Chrome).
+/// Su Windows la capacità `chrome` non si dichiara: l'involucro non serve.
 fn prepara_involucro(conf: &Config) {
-    let bin = conf.cartella.join("bin");
-    let link = bin.join(esecuzione::NOME_CLAUDE_UTENTE);
-    let _ = std::fs::create_dir_all(&bin);
-    let _ = std::fs::remove_file(&link);
-    if let Err(e) = std::os::unix::fs::symlink(&conf.programma, &link) {
-        tracing::warn!(errore = %e, "involucro per Chrome non creato");
+    #[cfg(unix)]
+    {
+        let bin = conf.cartella.join("bin");
+        let link = bin.join(esecuzione::NOME_CLAUDE_UTENTE);
+        let _ = std::fs::create_dir_all(&bin);
+        let _ = std::fs::remove_file(&link);
+        if let Err(e) = std::os::unix::fs::symlink(&conf.programma, &link) {
+            tracing::warn!(errore = %e, "involucro per Chrome non creato");
+        }
+    }
+    #[cfg(windows)]
+    {
+        tracing::debug!(
+            programma = %conf.programma.display(),
+            "involucro Chrome assente su Windows"
+        );
     }
 }
 

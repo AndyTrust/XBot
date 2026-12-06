@@ -63,11 +63,9 @@ pub fn cartella_sessioni_predefinita() -> PathBuf {
 }
 
 /// Cerca `claude` nel `PATH` (come `which`, senza shell: in zsh `claude` può essere una funzione).
+/// Su Windows cerca anche `claude.exe`.
 pub fn trova_nel_path() -> Option<PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
-        .map(|d| d.join("claude"))
-        .find(|p| p.is_file())
+    crate::esterni::trova_nel_path(&["claude"])
 }
 
 impl ClaudeCode {

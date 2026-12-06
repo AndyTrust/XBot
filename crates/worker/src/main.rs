@@ -19,7 +19,8 @@ const AIUTO: &str = "xbot-worker (XBot, lavoratore dei computer collegati)
 
 Cartella: ~/.xbot/worker (o XBOT_WORKER_CARTELLA, o --cartella); sessioni accanto,
 in ../sessioni (o XBOT_SESSIONI). Etichetta del LaunchAgent: XBOT_ETICHETTA_WORKER
-(predefinita it.xbot.worker).";
+(predefinita it.xbot.worker).
+Su Windows: ops/windows/installa-worker.ps1 (enroll e attività all'accesso).";
 
 struct Argomenti {
     posizionali: Vec<String>,
@@ -68,10 +69,21 @@ impl Argomenti {
     }
 }
 
+/// `claude-mcp-utente` anche se Windows aggiunge `.exe`.
+fn nome_invocazione(zero: &str) -> String {
+    let nome = std::path::Path::new(zero)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    nome.strip_suffix(".exe")
+        .or_else(|| nome.strip_suffix(".EXE"))
+        .unwrap_or(&nome)
+        .to_string()
+}
+
 /// Invocato come `claude-mcp-utente`: lancia il `claude` vero senza `--strict-mcp-config`,
 /// così il client carica i suoi MCP di utente (l'estensione Claude in Chrome).
 fn involucro_claude(args: Vec<String>) -> ExitCode {
-    use std::os::unix::process::CommandExt;
     let Some(vero) = scoperta::nel_path("claude") else {
         eprintln!("claude non è nel PATH");
         return ExitCode::from(127);
@@ -80,19 +92,30 @@ fn involucro_claude(args: Vec<String>) -> ExitCode {
         .into_iter()
         .filter(|a| a != "--strict-mcp-config")
         .collect();
-    let e = std::process::Command::new(&vero).args(filtrati).exec();
-    eprintln!("claude non parte ({}): {e}", vero.display());
-    ExitCode::from(126)
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        let e = std::process::Command::new(&vero).args(filtrati).exec();
+        eprintln!("claude non parte ({}): {e}", vero.display());
+        ExitCode::from(126)
+    }
+    #[cfg(windows)]
+    {
+        match std::process::Command::new(&vero).args(&filtrati).status() {
+            Ok(s) => ExitCode::from(u8::try_from(s.code().unwrap_or(1)).unwrap_or(1)),
+            Err(e) => {
+                eprintln!("claude non parte ({}): {e}", vero.display());
+                ExitCode::from(126)
+            }
+        }
+    }
 }
 
 fn main() -> ExitCode {
     let mut tutti = std::env::args();
     let zero = tutti.next().unwrap_or_default();
     let resto: Vec<String> = tutti.collect();
-    let nome = std::path::Path::new(&zero)
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
+    let nome = nome_invocazione(&zero);
     if nome == esecuzione::NOME_CLAUDE_UTENTE {
         return involucro_claude(resto);
     }
@@ -135,14 +158,60 @@ fn biglietto(
     }
 }
 
+/// Nome predefinito se `enroll` non riceve `--nome`.
+fn nome_predefinito(os: &str) -> &'static str {
+    if os == "windows" { "windows" } else { "mac" }
+}
+
 /// Cosa fare dopo `enroll`, secondo il sistema.
 fn suggerimento(os: &str) -> &'static str {
     match os {
         "macos" => {
             "Ora: xbot-worker install-launchagent --carica (oppure installa.sh --modo worker, o xbot-worker run)."
         }
+        "windows" => {
+            "Ora: powershell -ExecutionPolicy Bypass -File ops\\windows\\installa-worker.ps1 -SoloAvvio (oppure xbot-worker run)."
+        }
         _ => {
             "Ora avvia il lavoratore come servizio: installa.sh --modo worker (oppure xbot-worker run)."
+        }
+    }
+}
+
+/// Ctrl-C, e su Unix anche SIGTERM (launchd). Su Windows anche chiusura e spegnimento.
+async fn attendi_arresto() {
+    #[cfg(unix)]
+    {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut t) => {
+                tokio::select! {
+                    _ = tokio::signal::ctrl_c() => {}
+                    _ = t.recv() => {}
+                }
+            }
+            Err(_) => {
+                let _ = tokio::signal::ctrl_c().await;
+            }
+        }
+    }
+    #[cfg(windows)]
+    {
+        let mut chiusura = tokio::signal::windows::ctrl_close().ok();
+        let mut spegnimento = tokio::signal::windows::ctrl_shutdown().ok();
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => {}
+            _ = async {
+                match chiusura.as_mut() {
+                    Some(c) => { c.recv().await; }
+                    None => std::future::pending::<()>().await,
+                }
+            } => {}
+            _ = async {
+                match spegnimento.as_mut() {
+                    Some(c) => { c.recv().await; }
+                    None => std::future::pending::<()>().await,
+                }
+            } => {}
         }
     }
 }
@@ -179,7 +248,9 @@ async fn principale(a: Argomenti) -> Result<(), String> {
             .ok_or(uso)?;
             let biglietto = &biglietto;
             let provider = scoperta::scopri().await;
-            let nome = a.valore("--nome").unwrap_or("mac");
+            let nome = a
+                .valore("--nome")
+                .unwrap_or_else(|| nome_predefinito(std::env::consts::OS));
             let c = iscrizione::iscrivi(
                 &cartella,
                 iscrizione::Iscrizione {
@@ -211,18 +282,9 @@ async fn principale(a: Argomenti) -> Result<(), String> {
             conf.consenti_finto = a.c_e("--finto");
             let (tx, rx) = tokio::sync::watch::channel(false);
             tokio::spawn(async move {
-                // Ctrl-C o SIGTERM (launchd): il canale chiude e i processi caldi si fermano.
-                match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
-                    Ok(mut t) => {
-                        tokio::select! {
-                            _ = tokio::signal::ctrl_c() => {}
-                            _ = t.recv() => {}
-                        }
-                    }
-                    Err(_) => {
-                        let _ = tokio::signal::ctrl_c().await;
-                    }
-                }
+                // Ctrl-C o SIGTERM (launchd) o chiusura della console: il canale chiude
+                // e i processi caldi si fermano.
+                attendi_arresto().await;
                 let _ = tx.send(true);
             });
             let r = xbot_worker::canale::esegui(conf, cred, rx)
@@ -234,6 +296,11 @@ async fn principale(a: Argomenti) -> Result<(), String> {
             r
         }
         "install-launchagent" => {
+            if cfg!(windows) {
+                return Err(
+                    "su Windows l'avvio è ops\\windows\\installa-worker.ps1, non launchd".into(),
+                );
+            }
             let programma = match a.valore("--programma") {
                 Some(p) => PathBuf::from(p),
                 None => std::env::current_exe().map_err(|e| e.to_string())?,
@@ -320,5 +387,21 @@ mod prove {
         assert!(suggerimento("macos").contains("install-launchagent"));
         assert!(suggerimento("linux").contains("installa.sh --modo worker"));
         assert!(!suggerimento("linux").contains("launchagent"));
+        assert!(suggerimento("windows").contains("installa-worker.ps1"));
+        assert!(!suggerimento("windows").contains("launchagent"));
+        assert_eq!(nome_predefinito("windows"), "windows");
+        assert_eq!(nome_predefinito("macos"), "mac");
+        assert_eq!(
+            nome_invocazione("claude-mcp-utente.exe"),
+            "claude-mcp-utente"
+        );
+        assert_eq!(
+            nome_invocazione("claude-mcp-utente.EXE"),
+            "claude-mcp-utente"
+        );
+        assert_eq!(
+            nome_invocazione("/usr/local/bin/xbot-worker"),
+            "xbot-worker"
+        );
     }
 }
