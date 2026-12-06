@@ -50,15 +50,19 @@ Le impostazioni stanno in un file d'ambiente (`~/.config/xbot/xbot.env` oppure
 ## Aggiornare
 
 ```bash
-./installa.sh --versione            # versione in opera e ultima pubblicata
-./installa.sh --aggiorna            # passa all'ultima versione (tag v*); --ramo main per seguire il ramo
+./installa.sh --versione            # versione in opera e commit in testa al ramo
+./installa.sh --aggiorna            # segue il ramo registrato (main); --con-servizio per riscrivere l'unità
 ./installa.sh --aggiornamento auto  # ogni giorno alle 04:00; avvisa (predefinito) o no
 ```
 
-L'aggiornamento compila la versione nuova, tiene una copia dei programmi e del database di prima,
-riavvia il servizio e controlla che risponda entro 30 secondi. Se la compilazione o il controllo
-falliscono, rimette la versione di prima e lo dice. Ogni tentativo scrive una riga in
-`<dati>/aggiornamenti.log`. Con il modo `avvisa` l'app mostra quando c'è una versione nuova.
+L'aggiornamento compila a bassa priorità, sostituisce binari, interfaccia e voce, tiene una copia
+di prima, riavvia il servizio e controlla che risponda entro 30 secondi. Unità e file d'ambiente
+restano, salvo `--con-servizio`. Se il commit in opera non è sul ramo, si ferma e non va indietro.
+Se la compilazione o il controllo falliscono, rimette la versione di prima. Ogni tentativo scrive
+una riga in `<dati>/aggiornamenti.log`. Con il modo `avvisa` l'app mostra quando c'è un commit
+nuovo. Un webhook GitHub firmato può mandare l'avviso subito: non installa da solo. Come si
+registra un'installazione già presente e come si configura il webhook sta in
+`INSTALLAZIONE-LLM.md`, sezione 7.
 
 Per tornare a una versione precedente: `git checkout <tag>` nel clone e `./installa.sh`. Se la
 versione vecchia non parte con il database già migrato, rimetti la copia in `<dati>/backup/`.

@@ -119,6 +119,11 @@ pub fn app(stato: Stato, web: &Path) -> Router {
     // --- fine S2 ---
     let api = Router::new()
         .route("/salute", get(varie::salute))
+        // Il webhook di GitHub non ha il cookie di sessione: la firma sta nell'intestazione.
+        .route(
+            "/aggiornamenti/webhook-github",
+            post(aggiornamenti::webhook),
+        )
         .route("/accesso", post(accesso::entra).delete(accesso::esci))
         // --- S-B --- collega (biglietto) e canale (credenziale) del lavoratore.
         .merge(rotte::rotte_sb_pubbliche())
