@@ -208,3 +208,11 @@ pub struct ManigliaTurno { pub pid: Option<u32>, pub interrompi: Box<dyn FnOnce(
 *2026-10-25 07:53, costruttore S. Migrazione 010, schema 10. Prove: `tests/s2i_oauth.rs` (server OAuth e MCP finto `tests/oauth-finto.py`, porta 8831), `tests/s2i_provider.rs`, unitari in `xbot_db::oauth`, `collegamenti::test`, `xbot_provider::accesso`, `codex_quota`, `protocollo_prove`. Dettagli in `CONTRATTO-2I.md` §7.*
 
 - **Moduli**: `xbot_db::oauth` (accesso per collegamento, token cifrati con la chiave della cassaforte), `xbot_db::collegamenti::segreti` (intestazioni e ambiente: fusione del PATCH, nomi in chiaro); nel server `oauth.rs` (scoperta, registrazione, PKCE, scambio, rinnovo e revoca con `rmcp::transport::auth`), `accessi.rs` (Entra/Esci dei client, account del server ogni 5 minuti), `rotte/oauth.rs`, `rotte/provider.rs` (prima in `varie.rs`), `rotte/catalogo.rs`, `motore/oauth_turno.rs` (rinnovo prima del turno, avviso in chat); in `xbot-provider` `accesso.rs` (account e comandi di accesso dei client) e `codex_quota.rs`; nel lavoratore `accessi.rs` (frame `accedi`, `esci`, `codice_accesso` → `accesso`).
+
+## 14. n8n e WAHA
+
+*2026-12-06 12:47. Nessuna migrazione. Prove: `crates/server/tests/n8n_waha.rs` e i test in `integrazioni`. Il blocco Caddy e il compose stanno in `ops/n8n/`, non si applicano da soli.*
+
+- **Modulo**: `ops/n8n/` (flussi di esempio con segnaposto, compose, script). I flussi veri restano in `/var/lib/xbot/n8n-flussi` e sono in `.gitignore` (`ops/n8n-xbot/`, `ops/n8n-posta/`, `n8n-flussi/`).
+- **Server**: `integrazioni` legge `XBOT_N8N_*` e `XBOT_WAHA_*`. `POST /api/v1/integrazioni/waha/webhook` è fuori dal cookie: accetta HMAC-SHA512 (`X-Webhook-Hmac`) o `X-Api-Key`, tiene solo l'evento `message`, ignora `fromMe` se non c'è `XBOT_WAHA_INCLUDI_PROPRI=1`, inoltra il corpo a `XBOT_N8N_WEBHOOK_URL` (o `{XBOT_N8N_URL}/webhook/waha-messaggio`) e, con `XBOT_WAHA_ASSISTENTE`, alla sessione «WhatsApp» di quell'assistente. `GET /api/v1/integrazioni/n8n` (con accesso) dice se n8n e WAHA rispondono e qual è l'ultimo evento, senza il testo.
+- **Interfaccia**: Impostazioni → Automazioni (n8n). L'editor è il percorso `XBOT_N8N_PERCORSO` (predefinito `/n8n/`), aperto da Caddy con `forward_auth` su `GET /api/v1/io`.

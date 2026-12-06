@@ -1,0 +1,49 @@
+{
+  "name": "Manda WhatsApp (esempio)",
+  "active": false,
+  "settings": { "executionOrder": "v1" },
+  "pinData": {},
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "manda-whatsapp",
+        "options": {}
+      },
+      "id": "SEGNAPOSTO_NODO_AVVIO",
+      "name": "Richiesta",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300],
+      "webhookId": "SEGNAPOSTO_WEBHOOK_ID_INVIO"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://waha:3000/api/sendText",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "X-Api-Key", "value": "SEGNAPOSTO_WAHA_API_KEY" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ session: 'default', chatId: ($json.body || $json).chatId, text: ($json.body || $json).testo }) }}"
+      },
+      "id": "SEGNAPOSTO_NODO_INVIO",
+      "name": "sendText",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [520, 300]
+    }
+  ],
+  "connections": {
+    "Richiesta": {
+      "main": [[{ "node": "sendText", "type": "main", "index": 0 }]]
+    }
+  },
+  "meta": { "templateCredsSetupCompleted": false },
+  "tags": []
+}

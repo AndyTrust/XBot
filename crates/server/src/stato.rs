@@ -47,6 +47,8 @@ pub struct Interno {
     /// Gli accessi dei client in corso («Entra» dei provider).
     pub accessi: crate::accessi::Accessi,
     // --- fine 2.I ---
+    /// n8n e WAHA: indirizzi, segreto del webhook, ultimo evento.
+    pub ponte: crate::integrazioni::Ponte,
 }
 
 impl Interno {
@@ -208,6 +210,7 @@ impl Stato {
             servizi,
             oauth_tentativi: Default::default(),
             accessi: Default::default(),
+            ponte: crate::integrazioni::Ponte::nuovo()?,
         }));
         // --- S-B (2.E) --- computer collegati: id del server, lavori orfani, sorvegliante.
         stato

@@ -63,3 +63,12 @@ GEMINI.md
 
 # Voci personali della voce (non versionate)
 voce/sigle.locali.json
+
+# Flussi n8n reali: contengono segreti e restano sulla VPS
+# (cartella tipica /var/lib/xbot/n8n-flussi, fuori dal repository).
+# Nel repo ci sono solo gli esempi in ops/n8n/flussi/.
+ops/n8n/reali/
+ops/n8n/flussi-reali/
+ops/n8n-xbot/
+ops/n8n-posta/
+n8n-flussi/

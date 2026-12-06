@@ -18,6 +18,7 @@ const tratti = {
   chiave: '<circle cx="8" cy="15" r="4"/><path d="m11 12 9-9M17 6l3 3M15 8l2 2"/>',
   anello: '<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5A8.5 8.5 0 0 1 20.5 12"/>',
   canali: '<path d="M4 12h4l3-7 3 14 3-7h3"/>',
+  nodi: '<circle cx="6" cy="12" r="2.2"/><circle cx="18" cy="7" r="2.2"/><circle cx="18" cy="17" r="2.2"/><path d="M8.2 12h6M16.2 8.7 8.8 11.2M16.2 15.3 8.8 12.8"/>',
   grafico: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
   aggiorna: '<path d="M12 4v10M7 9l5 5 5-5M5 20h14"/>',
   esci: '<path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/>',

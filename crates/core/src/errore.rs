@@ -64,6 +64,10 @@ pub enum Codice {
     AggiornamentiDisattivati,
     SorgenteSconosciuta,
     InCorso,
+    /// Webhook WAHA o inoltro n8n: manca una variabile d'ambiente.
+    IntegrazioneNonConfigurata,
+    /// n8n o l'assistente non hanno accettato l'evento.
+    InoltroFallito,
 }
 
 impl Codice {
@@ -123,6 +127,8 @@ impl Codice {
             Self::AggiornamentiDisattivati => "aggiornamenti_disattivati",
             Self::SorgenteSconosciuta => "sorgente_sconosciuta",
             Self::InCorso => "in_corso",
+            Self::IntegrazioneNonConfigurata => "integrazione_non_configurata",
+            Self::InoltroFallito => "inoltro_fallito",
             // --- fine S2 ---
         }
     }
