@@ -28,6 +28,33 @@ const SELEZIONE: &str = "SELECT r.id, r.sessione_id, s.assistente_id, r.riga_id,
     r.carico_json, r.stato, r.creata_ms, r.scade_ms, r.risolta_ms, r.risoluzione_json, r.piattaforma
     FROM richiesta r JOIN sessione s ON s.id = r.sessione_id";
 
+/// Diario di un permesso chiuso: id, tipo ed esito. Il comando e il testo non ci entrano.
+fn registra_permesso(
+    conn: &Connection,
+    id: &str,
+    attuale: &Value,
+    esito: StatoRichiesta,
+    risoluzione: &Value,
+) -> Risposta<()> {
+    if !matches!(
+        attuale["tipo"].as_str(),
+        Some("permesso_locale" | "revisione_comando")
+    ) {
+        return Ok(());
+    }
+    crate::eventi::scrivi(
+        conn,
+        "permesso.risolto",
+        &json!({
+            "richiesta_id": id,
+            "sessione_id": attuale["sessione_id"],
+            "tipo": attuale["tipo"],
+            "esito": esito.come_testo(),
+            "sempre": risoluzione.get("sempre").cloned().unwrap_or(Value::Bool(false)),
+        }),
+    )
+}
+
 fn corpo_riga(r: &Value) -> Value {
     json!({
         "richiesta_id": r["id"], "tipo": r["tipo"], "carico": r["carico_json"],
@@ -132,6 +159,7 @@ pub fn chiudi(
             params![id, esito.come_testo(), ora_ms(), risoluzione.to_string()],
         )
         .db()?;
+        registra_permesso(conn, id, &attuale, esito, risoluzione)?;
         let r = leggi(conn, id)?;
         let seq = match r["riga_id"].as_str() {
             Some(riga) => Some(crate::righe::riscrivi(conn, riga, &corpo_riga(&r))?.aggiornata_seq),
@@ -204,6 +232,36 @@ mod test {
                 )
                 .unwrap();
             assert!(corpo.contains("\"approvata\""));
+            let ev = crate::eventi::ultimi(c, 5)?;
+            assert_eq!(ev[0]["tipo"], "permesso.risolto");
+            assert_eq!(ev[0]["dettaglio_json"]["esito"], "approvata");
+            assert_eq!(ev[0]["dettaglio_json"]["richiesta_id"], id);
+            let diario = &ev[0]["dettaglio_json"];
+            assert!(diario.get("comando").is_none(), "{diario}");
+            assert!(!diario.to_string().contains("\"ls\""), "{diario}");
+            let (d, _) = crea(
+                c,
+                &NuovaRichiesta {
+                    sessione_id: s.id,
+                    tipo: TipoRichiesta::Domanda,
+                    carico: json!({"testo": "quale colore"}),
+                    scade_ms: None,
+                    piattaforma: None,
+                },
+            )?;
+            chiudi(
+                c,
+                d["id"].as_str().unwrap(),
+                StatoRichiesta::Approvata,
+                &json!({"sempre": false}),
+            )?;
+            let ev = crate::eventi::ultimi(c, 5)?;
+            assert_eq!(
+                ev.iter()
+                    .filter(|e| e["tipo"] == "permesso.risolto")
+                    .count(),
+                1
+            );
             let e = chiudi(c, &id, StatoRichiesta::Negata, &Value::Null).unwrap_err();
             assert_eq!(e.codice, Codice::RichiestaGiaRisolta);
             assert_eq!(stato(c, &id)?.unwrap().0, "approvata");

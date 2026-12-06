@@ -1,5 +1,7 @@
 # XBot
 
+English: [README.en.md](README.en.md).
+
 XBot è un server personale per parlare con i propri assistenti da un'unica app, sul computer o sul
 telefono. Ogni assistente lavora con il client ufficiale di un abbonamento che hai già: Claude
 Code, Cursor, Grok. Il server tiene le chat, la memoria, una cassaforte cifrata per i segreti, i

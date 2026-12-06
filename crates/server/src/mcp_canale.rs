@@ -438,10 +438,17 @@ pub async fn esito_routine(s: &Stato, invio_id: &str, attendi_s: u64) -> Esito {
             })
             .await
             .map_err(|e| e.testo)?;
-        if let Some((stato, risposta, sessione, turno)) = t {
-            if risposta.is_some() || Instant::now() >= fine {
-                return Ok(json!({ "stato": stato, "risposta": risposta, "sessione_id": sessione, "turno_id": turno, "invio_id": invio_id }).to_string());
-            }
+        if let Some((stato, risposta, sessione, turno)) = t
+            && (risposta.is_some() || Instant::now() >= fine)
+        {
+            return Ok(json!({
+                "stato": stato,
+                "risposta": risposta,
+                "sessione_id": sessione,
+                "turno_id": turno,
+                "invio_id": invio_id
+            })
+            .to_string());
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
