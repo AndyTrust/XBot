@@ -1,12 +1,10 @@
 //! `enroll` contro un server HTTP finto: corpo della richiesta e credenziale 0600.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::os::unix::fs::PermissionsExt;
-
 use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
-use xbot_worker::iscrizione::{Iscrizione, iscrivi};
+use xbot_worker::iscrizione::{Iscrizione, capacita_per, genere_per, iscrivi};
 
 async fn server_finto(
     stato: &'static str,
@@ -70,20 +68,24 @@ async fn enroll_salva_la_credenziale() {
     let (prima, corpo) = h.await.unwrap();
     assert_eq!(prima, "POST /api/v1/macchine/collega HTTP/1.1");
     assert_eq!(corpo["biglietto"], "BIG");
-    assert_eq!(corpo["genere"], "mac");
+    assert_eq!(corpo["genere"], genere_per(std::env::consts::OS));
     assert_eq!(corpo["posti"], 3);
     assert_eq!(
         corpo["capacita"],
-        serde_json::json!(["turni", "chrome", "file"])
+        serde_json::json!(capacita_per(std::env::consts::OS))
     );
     assert!(corpo["chiave_pubblica"].as_str().unwrap().len() > 100);
     assert!(corpo["provider"].is_array());
     assert_eq!(c.macchina_id, "M9");
     let f = d.join("credenziale.json");
-    assert_eq!(
-        std::fs::metadata(&f).unwrap().permissions().mode() & 0o777,
-        0o600
-    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(&f).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
     let v: Value = serde_json::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap();
     assert_eq!(v["credenziale"], "c-segreta");
     assert_eq!(v["url"], url);

@@ -1,6 +1,7 @@
-//! `xbot-worker`: il lavoratore Mac di XBot (Fase 2.E, S-C). Si collega al server con
-//! `enroll`, poi `run` tiene il canale WebSocket e esegue sul Mac i turni dei client che stanno
-//! solo qui (Cursor, Codex, Gemini) e di Claude quando serve Chrome o i file del Mac.
+//! `xbot-worker`: il lavoratore di un computer collegato a XBot (Fase 2.E, S-C).
+//! Si collega al server con `enroll`, poi `run` tiene il canale WebSocket ed esegue i turni
+//! dei client installati qui (Cursor, Codex, Gemini, Claude, Grok). Sul Mac dichiara anche
+//! `chrome`; su Windows dichiara `turni` e `file`.
 #![deny(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -23,6 +24,7 @@ pub mod protocollo;
 /// 2.K: la prova dei collegamenti che girano qui.
 pub mod prova;
 pub mod scoperta;
+pub mod tubo;
 
 use std::path::PathBuf;
 use std::time::Duration;

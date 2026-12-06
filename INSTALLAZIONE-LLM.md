@@ -155,6 +155,20 @@ Con `XBOT_BIGLIETTO` il biglietto non compare nell'elenco dei processi (`--bigli
 lo stesso). Il biglietto vale 15 minuti ed è un segreto di breve durata: passalo dal server all'altro
 computer senza scriverlo in file condivisi.
 
+Su Windows il lavoratore è `xbot-worker.exe` (target `x86_64-pc-windows-gnu`). Non usa
+`installa.sh`. Copia l'eseguibile accanto a `ops/windows/installa-worker.ps1` e, in
+PowerShell, con il biglietto preso dall'app (Impostazioni, Computer, Collega):
+
+```powershell
+$env:XBOT_BIGLIETTO = '<biglietto>'
+powershell -ExecutionPolicy Bypass -File .\installa-worker.ps1 -Url https://<dominio> -Nome xbox
+```
+
+Lo script fa `enroll` (genere `windows`, capacità `turni` e `file`) e registra l'attività
+`XBotWorker`, che parte all'accesso dell'utente e rilancia `xbot-worker run`. Il tunnel VNC
+e il terminale del PC restano un'altra cosa: non passano da questo lavoratore. Chrome non
+è fra le capacità: resta sul Mac.
+
 ## 7. Aggiornare
 
 Ogni versione pubblicata è un tag `vAAAA.MM.GG` (o `vAAAA.MM.GG.N`) del repository.

@@ -110,30 +110,59 @@ impl Credenziale {
 }
 
 /// Scrive un file con permessi 0600 fin dalla creazione (cartella 0700 se manca).
+/// Su Windows i bit Unix non ci sono: il file resta dell'utente, e lo script
+/// di installazione stringe l'ACL con `icacls`.
 pub fn scrivi_privato(file: &Path, dati: &[u8]) -> Risposta<()> {
-    use std::io::Write;
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
     let errore = |e: std::io::Error| Errore::interno(format!("{}: {e}", file.display()));
+    scrivi_file_privato(file, dati).map_err(errore)
+}
+
+pub(crate) fn scrivi_file_privato(file: &Path, dati: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
     if let Some(d) = file.parent()
         && !d.exists()
     {
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(d)
-            .map_err(errore)?;
+        crea_dir(d)?;
     }
-    let mut f = std::fs::OpenOptions::new()
+    let mut f = apri_privato(file)?;
+    f.write_all(dati)
+}
+
+#[cfg(unix)]
+fn crea_dir(d: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(d)
+}
+
+#[cfg(windows)]
+fn crea_dir(d: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(d)
+}
+
+#[cfg(unix)]
+fn apri_privato(file: &Path) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    let f = std::fs::OpenOptions::new()
         .write(true)
         .create(true)
         .truncate(true)
         .mode(0o600)
-        .open(file)
-        .map_err(errore)?;
+        .open(file)?;
     // Un file che esisteva già può avere permessi più larghi.
-    f.set_permissions(std::fs::Permissions::from_mode(0o600))
-        .map_err(errore)?;
-    f.write_all(dati).map_err(errore)
+    f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    Ok(f)
+}
+
+#[cfg(windows)]
+fn apri_privato(file: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(file)
 }
 
 #[cfg(test)]

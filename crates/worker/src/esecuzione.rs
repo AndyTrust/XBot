@@ -69,17 +69,10 @@ pub fn scrivi_allegato(
     usati: &mut std::collections::HashSet<String>,
 ) -> Result<PathBuf, String> {
     use base64::Engine;
-    use std::io::Write;
-    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
     let byte = base64::engine::general_purpose::STANDARD
         .decode(contenuto_base64.as_bytes())
         .map_err(|e| format!("base64 non valido: {e}"))?;
     let cartella = cartella_turno(conf, lavoro_id).join("allegati");
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&cartella)
-        .map_err(|e| e.to_string())?;
     let mut n = nome_sicuro(nome);
     if !usati.insert(n.clone()) {
         let (testa, coda) = match n.rsplit_once('.') {
@@ -93,14 +86,8 @@ pub fn scrivi_allegato(
         n = format!("{testa}-{i}{coda}");
     }
     let p = cartella.join(&n);
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&p)
-        .map_err(|e| e.to_string())?;
-    file.write_all(&byte).map_err(|e| e.to_string())?;
+    crate::credenziale::scrivi_file_privato(&p, &byte)
+        .map_err(|e| format!("{}: {e}", p.display()))?;
     Ok(p)
 }
 

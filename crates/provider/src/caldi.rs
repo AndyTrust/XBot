@@ -276,18 +276,35 @@ pub fn chiudi_tutti() {
     }
     tracing::info!(processi = vivi.len(), "chiusura dei processi caldi");
     for (pid, _) in &vivi {
-        segnale(*pid, nix::sys::signal::Signal::SIGTERM);
+        termina(*pid);
     }
     std::thread::sleep(Duration::from_millis(500));
     for (pid, file) in &vivi {
-        segnale(*pid, nix::sys::signal::Signal::SIGKILL);
+        uccidi(*pid);
         for f in file {
             cancella_file(f);
         }
     }
 }
 
-pub(crate) fn segnale(pid: Option<u32>, s: nix::sys::signal::Signal) {
+/// Prima chiusura. Su Unix è SIGTERM. Su Windows non c'è un segnale distinto: `taskkill /T /F`.
+fn termina(pid: Option<u32>) {
+    #[cfg(unix)]
+    invia_segnale(pid, nix::sys::signal::Signal::SIGTERM);
+    #[cfg(windows)]
+    taskkill(pid);
+}
+
+/// Chiusura forzata. Su Unix è SIGKILL. Su Windows è di nuovo `taskkill`.
+fn uccidi(pid: Option<u32>) {
+    #[cfg(unix)]
+    invia_segnale(pid, nix::sys::signal::Signal::SIGKILL);
+    #[cfg(windows)]
+    taskkill(pid);
+}
+
+#[cfg(unix)]
+fn invia_segnale(pid: Option<u32>, s: nix::sys::signal::Signal) {
     if let Some(p) = pid.and_then(|p| i32::try_from(p).ok())
         && let Err(e) = nix::sys::signal::kill(nix::unistd::Pid::from_raw(p), s)
     {
@@ -295,12 +312,28 @@ pub(crate) fn segnale(pid: Option<u32>, s: nix::sys::signal::Signal) {
     }
 }
 
-/// SIGTERM, poi SIGKILL se dopo `attesa` il processo è ancora vivo.
+#[cfg(windows)]
+fn taskkill(pid: Option<u32>) {
+    let Some(p) = pid else { return };
+    match std::process::Command::new("taskkill")
+        .args(["/PID", &p.to_string(), "/T", "/F"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+    {
+        Ok(s) if s.success() => {}
+        Ok(s) => tracing::debug!(pid = p, stato = %s, "taskkill non riuscito"),
+        Err(e) => tracing::debug!(pid = p, errore = %e, "taskkill non parte"),
+    }
+}
+
+/// SIGTERM (o `taskkill` su Windows), poi SIGKILL se dopo `attesa` il processo è ancora vivo.
 pub(crate) async fn ferma(figlio: &mut tokio::process::Child, attesa: Duration) {
     if matches!(figlio.try_wait(), Ok(Some(_))) {
         return;
     }
-    segnale(figlio.id(), nix::sys::signal::Signal::SIGTERM);
+    termina(figlio.id());
     if tokio::time::timeout(attesa, figlio.wait()).await.is_err() {
         tracing::warn!(pid = ?figlio.id(), "il client non si ferma: SIGKILL");
         if let Err(e) = figlio.kill().await {
