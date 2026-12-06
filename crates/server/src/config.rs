@@ -25,6 +25,8 @@ pub struct Config {
     pub cookie_sicuro_forzato: Option<bool>,
     /// `XBOT_PROXY_FIDATO`: IP o CIDR separati da virgola da cui si accetta `X-Forwarded-For`.
     pub proxy_fidati: Vec<Rete>,
+    /// n8n e WAHA (`XBOT_N8N_*`, `XBOT_WAHA_*`). I segreti restano in `SegretoTesto`.
+    pub integrazioni: crate::integrazioni::Integrazioni,
 }
 
 impl Config {
@@ -56,6 +58,7 @@ impl Config {
             sessioni: leggi("XBOT_SESSIONI").map(PathBuf::from),
             cookie_sicuro_forzato,
             proxy_fidati,
+            integrazioni: crate::integrazioni::Integrazioni::da_ambiente()?,
         })
     }
 

@@ -4213,6 +4213,7 @@ dependencies = [
  "clap",
  "cron",
  "futures",
+ "hmac 0.13.0",
  "http",
  "http-body-util",
  "mail-builder",

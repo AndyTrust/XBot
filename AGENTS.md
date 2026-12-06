@@ -24,7 +24,7 @@ computer si collegano al server con il lavoratore `xbot-worker` e vi eseguono i 
 | `web/` | interfaccia: HTML, CSS e JavaScript in moduli ES, senza framework, senza dipendenze, senza build |
 | `web/vendor/novnc` | noVNC (MPL-2.0) e pako (MIT, Zlib): codice di terzi, vedi `AVVISI-TERZI.md` |
 | `voce/` | `trascrivi.py` (faster-whisper), `normalizza.py`, `sigle.json` |
-| `ops/` | modelli di servizio (`launchd/`, `systemd/`), blocco Caddy (`caddy/`), server Google MCP (`google-mcp/`), script di pubblicazione |
+| `ops/` | modelli di servizio (`launchd/`, `systemd/`), blocco Caddy (`caddy/`), server Google MCP (`google-mcp/`), n8n e WAHA (`n8n/`), script di pubblicazione |
 | `installa.sh`, `xbot.env.esempio` | installazione e file d'ambiente con tutte le variabili |
 | `ARCHITETTURA.md` | architettura del codice: chi costruisce la segue |
 

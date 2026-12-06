@@ -272,6 +272,7 @@ async fn servi(config: Config) -> Risposta<()> {
         opzioni,
     )
     .await?;
+    stato.ponte.imposta(config.integrazioni.clone());
     xbot_server::servizi::avvia_compiti(&stato);
     // --- fine S1 ---
     stato

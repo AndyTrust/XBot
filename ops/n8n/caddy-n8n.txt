@@ -1,0 +1,30 @@
+# Da aggiungere DENTRO il sito di XBot nel Caddyfile, prima del reverse_proxy verso XBot.
+# Se sta dopo, /n8n/ finisce sull'interfaccia di XBot.
+# Non applica nulla: è il blocco da incollare a mano, poi `caddy reload`.
+#
+# forward_auth usa lo stesso controllo del resto dell'accesso: GET /api/v1/io
+# risponde 200 con il cookie di sessione e 401 senza. È lo stesso meccanismo
+# con cui /vps-desktop/ sta dietro il login di XBot: copia quel forward_auth
+# se sull'impianto l'indirizzo di XBot non è 127.0.0.1:8787.
+#
+# Il webhook POST /api/v1/integrazioni/waha/webhook resta sul reverse_proxy di XBot.
+# Lo autentica l'HMAC, non il cookie: non metterlo dentro questo handle.
+
+handle /n8n {
+	redir /n8n/ permanent
+}
+
+handle /n8n/* {
+	forward_auth 127.0.0.1:8787 {
+		uri /api/v1/io
+	}
+	reverse_proxy 127.0.0.1:5678 {
+		header_up Host {host}
+		header_up X-Forwarded-Host {host}
+		header_up X-Forwarded-Proto {scheme}
+	}
+}
+
+# Se Caddy è un container sulla stessa rete Docker di n8n-xbot, il reverse_proxy
+# diventa `n8n-xbot:5678` e forward_auth punta all'indirizzo con cui quel container
+# raggiunge XBot (non a 127.0.0.1 del container).

@@ -50,6 +50,8 @@ pub mod prova_remota;
 // --- 2.L --- quote scadute e rilettura.
 pub mod quote_scadute;
 // --- fine 2.I ---
+// --- n8n / WAHA ---
+pub mod integrazioni;
 
 use std::path::Path;
 
@@ -124,6 +126,7 @@ pub fn app(stato: Stato, web: &Path) -> Router {
         // --- fine S-B ---
         // --- 2.I --- il ritorno OAuth controlla da sé il cookie.
         .merge(rotte::rotte_2i_pubbliche())
+        .merge(rotte::rotte_waha_pubbliche())
         .merge(protetta)
         .fallback(varie::non_trovata)
         .layer(DefaultBodyLimit::max(errore_http::LIMITE_CORPO))

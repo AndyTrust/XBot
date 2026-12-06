@@ -75,6 +75,8 @@ pub fn stato_http(c: Codice) -> StatusCode {
         // --- E (aggiornamenti) ---
         Codice::AggiornamentiDisattivati => StatusCode::FORBIDDEN,
         Codice::SorgenteSconosciuta | Codice::InCorso => StatusCode::CONFLICT,
+        Codice::IntegrazioneNonConfigurata => StatusCode::SERVICE_UNAVAILABLE,
+        Codice::InoltroFallito => StatusCode::BAD_GATEWAY,
         // --- fine S2 ---
     }
 }

@@ -1,0 +1,77 @@
+# n8n e WAHA sulla rete Docker di XBot. Nessuna porta su 0.0.0.0: solo 127.0.0.1,
+# così il server (systemd sull'host) e Caddy li raggiungono e il resto della rete no.
+# I due container si vedono per nome: n8n chiama http://waha:3000, XBot chiama 127.0.0.1.
+#
+#   cp .env.esempio .env
+#   docker network create "${XBOT_RETE:-xbot}"   # se la rete non c'è già
+#   docker compose --env-file .env -f docker-compose.n8n.yml up -d
+#
+# I container in produzione si chiamano già n8n-xbot e waha: non rilanciare questo file
+# sopra quelli accesi. È la definizione del modulo.
+
+name: xbot-n8n
+
+services:
+  n8n:
+    image: ${N8N_IMAGE:-n8nio/n8n:latest}
+    container_name: n8n-xbot
+    restart: unless-stopped
+    init: true
+    ports:
+      - "127.0.0.1:${N8N_PORT_HOST:-5678}:5678"
+    environment:
+      GENERIC_TIMEZONE: ${GENERIC_TIMEZONE:-Europe/Rome}
+      TZ: ${TZ:-Europe/Rome}
+      N8N_HOST: ${N8N_HOST:-localhost}
+      N8N_PORT: "5678"
+      N8N_PROTOCOL: ${N8N_PROTOCOL:-https}
+      N8N_PATH: ${N8N_PATH:-/n8n/}
+      N8N_PROXY_HOPS: "1"
+      N8N_EDITOR_BASE_URL: ${N8N_EDITOR_BASE_URL:-}
+      WEBHOOK_URL: ${WEBHOOK_URL:-http://127.0.0.1:5678/}
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?imposta N8N_ENCRYPTION_KEY nel .env}
+      N8N_DIAGNOSTICS_ENABLED: "false"
+      N8N_VERSION_NOTIFICATIONS_ENABLED: "false"
+      WAHA_API_KEY: ${WAHA_API_KEY:?imposta WAHA_API_KEY nel .env}
+    volumes:
+      - n8n-dati:/home/node/.n8n
+      - ${XBOT_N8N_FLUSSI:-/var/lib/xbot/n8n-flussi}:/flussi:ro
+    networks:
+      - xbot
+    security_opt:
+      - no-new-privileges:true
+
+  waha:
+    image: ${WAHA_IMAGE:-devlikeapro/waha:latest}
+    container_name: waha
+    restart: unless-stopped
+    init: true
+    ports:
+      - "127.0.0.1:${WAHA_PORT_HOST:-3000}:3000"
+    environment:
+      WAHA_API_KEY: ${WAHA_API_KEY:?imposta WAHA_API_KEY nel .env}
+      WHATSAPP_DEFAULT_ENGINE: ${WHATSAPP_DEFAULT_ENGINE:-WEBJS}
+      WHATSAPP_HOOK_URL: ${WHATSAPP_HOOK_URL:?imposta WHATSAPP_HOOK_URL nel .env}
+      WHATSAPP_HOOK_EVENTS: ${WHATSAPP_HOOK_EVENTS:-message}
+      WHATSAPP_HOOK_HMAC_KEY: ${WHATSAPP_HOOK_HMAC_KEY:?imposta WHATSAPP_HOOK_HMAC_KEY nel .env}
+      WHATSAPP_HOOK_CUSTOM_HEADERS: ${WHATSAPP_HOOK_CUSTOM_HEADERS:?imposta WHATSAPP_HOOK_CUSTOM_HEADERS nel .env}
+      WHATSAPP_HOOK_RETRIES_POLICY: ${WHATSAPP_HOOK_RETRIES_POLICY:-linear}
+      WHATSAPP_HOOK_RETRIES_DELAY_SECONDS: ${WHATSAPP_HOOK_RETRIES_DELAY_SECONDS:-2}
+      WHATSAPP_HOOK_RETRIES_ATTEMPTS: ${WHATSAPP_HOOK_RETRIES_ATTEMPTS:-4}
+    volumes:
+      - waha-sessioni:/app/.sessions
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - xbot
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  n8n-dati:
+  waha-sessioni:
+
+networks:
+  xbot:
+    external: true
+    name: ${XBOT_RETE:-xbot}

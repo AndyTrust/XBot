@@ -111,6 +111,7 @@ export const api = {
   impostazioni: async () => (await chiama('GET', '/impostazioni'))?.valori || {},
   scriviImpostazioni: async (valori) => (await chiama('PUT', '/impostazioni', { valori }))?.valori || null,
   letto: (assistente, fino_seq = 0) => chiama('POST', `/assistenti/${enc(assistente)}/letto`, { fino_seq }),
+  statoAutomazioni: () => chiama('GET', '/integrazioni/n8n'),
 };
 
 /** Testo per l'utente da un errore qualunque. */
@@ -148,6 +149,8 @@ export function testoErrore(e) {
     // 2.I
     oauth_stato_non_valido: 'Il tentativo di collegamento è scaduto: premi di nuovo «Collega».',
     oauth_non_richiesto: 'Questo collegamento non usa l\'accesso con l\'account.',
+    integrazione_non_configurata: 'n8n o WAHA non sono configurati sul server.',
+    inoltro_fallito: 'Il messaggio non è arrivato a n8n.',
     canale_attivo: 'Prima revoca il canale, poi lo elimini.',
     provider_non_trovato: 'Il provider non esiste.',
   };

@@ -80,7 +80,24 @@ pub fn aggiunte() -> Router<Stato> {
     // --- Computer Windows ---
     let r = r.merge(rotte_pc_windows());
     // --- fine Computer Windows ---
+    // --- n8n ---
+    let r = r.merge(rotte_n8n());
+    // --- fine n8n ---
     r
+}
+
+/// Stato di n8n e WAHA, con l'accesso di XBot. Il webhook di WAHA sta fuori
+/// (`rotte_waha_pubbliche`): lo autentica il segreto condiviso.
+fn rotte_n8n() -> Router<Stato> {
+    Router::new().route("/integrazioni/n8n", get(crate::integrazioni::sonda::stato))
+}
+
+/// `POST /integrazioni/waha/webhook`: WAHA non ha il cookie di sessione.
+pub fn rotte_waha_pubbliche() -> Router<Stato> {
+    Router::new().route(
+        "/integrazioni/waha/webhook",
+        post(crate::integrazioni::waha::webhook),
+    )
 }
 
 // --- 2.I ---

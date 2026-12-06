@@ -1,0 +1,39 @@
+{
+  "name": "WhatsApp in entrata (esempio)",
+  "active": false,
+  "settings": { "executionOrder": "v1" },
+  "pinData": {},
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "waha-messaggio",
+        "options": {}
+      },
+      "id": "SEGNAPOSTO_NODO_WEBHOOK",
+      "name": "Webhook WAHA",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300],
+      "webhookId": "SEGNAPOSTO_WEBHOOK_ID"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const e = $json.body || $json;\nconst p = e.payload || {};\nif (e.event !== 'message' || p.fromMe) return { json: { ignora: true } };\nreturn { json: { da: String(p.from || ''), testo: String(p.body || ''), sessione: String(e.session || ''), haMedia: !!p.hasMedia } };"
+      },
+      "id": "SEGNAPOSTO_NODO_FILTRO",
+      "name": "Filtra messaggio",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [520, 300]
+    }
+  ],
+  "connections": {
+    "Webhook WAHA": {
+      "main": [[{ "node": "Filtra messaggio", "type": "main", "index": 0 }]]
+    }
+  },
+  "meta": { "templateCredsSetupCompleted": false },
+  "tags": []
+}

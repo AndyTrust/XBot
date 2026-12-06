@@ -4,6 +4,7 @@
 import { api, testoErrore } from './api.js';
 import { icona } from './icone.js';
 import { apriSovrapposta, chiediConferma } from './menu.js';
+import { paginaAutomazioni } from './pagine/automazioni.js';
 import { paginaAggiornamenti } from './pagine/aggiornamenti.js';
 import { paginaCanali } from './pagine/canali.js';
 import { paginaCassaforte } from './pagine/cassaforte.js';
@@ -28,13 +29,14 @@ const SEZIONI = [
   ['modelli', 'Modelli e quote', 'anello'],
   ['canali', 'Canali', 'canali'],
   ['collegamenti', 'Collegamenti', 'presa'],
+  ['automazioni', 'Automazioni (n8n)', 'nodi'],
   ['utilizzo', 'Utilizzo', 'grafico'],
   ['aggiornamenti', 'Aggiornamenti', 'aggiorna'],
 ];
 
 const PAGINE = {
   squadra: paginaSquadra, computer: paginaComputer, permessi: paginaPermessi, cassaforte: paginaCassaforte, canali: paginaCanali,
-  collegamenti: paginaCollegamenti, modelli: paginaModelli, utilizzo: paginaUtilizzo, aggiornamenti: paginaAggiornamenti,
+  collegamenti: paginaCollegamenti, automazioni: paginaAutomazioni, modelli: paginaModelli, utilizzo: paginaUtilizzo, aggiornamenti: paginaAggiornamenti,
 };
 
 /** Apre le impostazioni su una sezione. `opzioni` passa alla pagina (es. {nuovo:'segreto'} alla cassaforte). */
