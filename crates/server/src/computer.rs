@@ -528,6 +528,7 @@ fn ambiente(p: &Programmi, display: &str, casa: &Path) -> Vec<(String, String)> 
         ("TMUX_TMPDIR".into(), casa.to_string_lossy().into_owned()),
         ("TERM".into(), "xterm-256color".into()),
     ];
+    v.extend(crate::computer_comandi::proxy_di_rete(std::env::vars()));
     v.extend(p.ambiente.iter().cloned());
     v
 }
@@ -619,7 +620,11 @@ async fn termina(processi: &mut [Processo]) {
 async fn chiudi_tmux(tmux: Option<&str>, casa: &Path, id: &str) {
     let Some(t) = tmux else { return };
     let _ = Command::new(t)
-        .args(["kill-session", "-t", &format!("xbot-{id}")])
+        .args([
+            "kill-session",
+            "-t",
+            &crate::computer_comandi::sessione_tmux(id),
+        ])
         .env("TMUX_TMPDIR", casa)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -680,20 +685,11 @@ async fn avvia_processi(
         let pronto = aspetta(&mut v, p.attesa, || porta_aperta(posto.porta_vnc)).await;
         processi.push(v);
         pronto?;
-        let mut a_chrome = vec![
-            format!("--remote-debugging-port={}", posto.porta_chrome),
-            format!("--user-data-dir={}", casa.join("chrome").display()),
-            "--no-first-run".into(),
-            "--no-default-browser-check".into(),
-            "--disable-dev-shm-usage".into(),
-            format!("--window-size={LARGHEZZA},{ALTEZZA}"),
-            "--window-position=0,0".into(),
-            "--start-maximized".into(),
-        ];
-        if da_root() {
-            a_chrome.push("--no-sandbox".into());
-        }
-        a_chrome.push("about:blank".into());
+        let a_chrome = crate::computer_comandi::argomenti_chrome(
+            posto.porta_chrome,
+            &casa.join("chrome"),
+            da_root(),
+        );
         let mut c = lancia(
             "Chrome",
             p.chrome.as_deref().unwrap_or_default(),
@@ -705,31 +701,11 @@ async fn avvia_processi(
         let pronto = aspetta(&mut c, p.attesa, || porta_aperta(posto.porta_chrome)).await;
         processi.push(c);
         pronto?;
-        let (porta_t, base, cwd) = (
-            posto.porta_ttyd.to_string(),
-            base_terminale(id),
-            cartella_lavoro.to_string_lossy().into_owned(),
-        );
-        let sessione = format!("xbot-{id}");
+        let a_ttyd = crate::computer_comandi::argomenti_ttyd(id, posto.porta_ttyd, cartella_lavoro);
         let mut t = lancia(
             "ttyd",
             p.ttyd.as_deref().unwrap_or_default(),
-            &s(&[
-                "-i",
-                "127.0.0.1",
-                "-p",
-                &porta_t,
-                "-W",
-                "-b",
-                &base,
-                "-w",
-                &cwd,
-                "tmux",
-                "new",
-                "-A",
-                "-s",
-                &sessione,
-            ]),
+            &a_ttyd,
             &env,
             casa,
             &log,

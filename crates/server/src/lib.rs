@@ -40,7 +40,11 @@ pub mod voce;
 pub mod canale_macchina;
 // --- fine S-B ---
 // --- 2.H ---
+pub mod autonomia;
 pub mod computer;
+pub mod computer_comandi;
+pub mod computer_uso;
+pub mod router_scelta;
 // --- fine 2.H ---
 // --- 2.I ---
 pub mod accessi;

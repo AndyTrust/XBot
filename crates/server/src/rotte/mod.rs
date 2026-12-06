@@ -28,6 +28,7 @@ pub mod chiamate;
 pub mod squadra;
 // --- fine S-B ---
 // --- 2.H ---
+pub mod autonomia;
 pub mod computer;
 pub mod pc_windows;
 // --- fine 2.H ---
@@ -79,6 +80,7 @@ pub fn aggiunte() -> Router<Stato> {
     // --- fine 2.I ---
     // --- Computer Windows ---
     let r = r.merge(rotte_pc_windows());
+    let r = r.merge(rotte_autonomia());
     // --- fine Computer Windows ---
     r
 }
@@ -119,6 +121,20 @@ fn rotte_pc_windows() -> Router<Stato> {
         .route("/pc-windows/schermo/{*resto}", any(pc::schermo))
 }
 // --- fine Computer Windows ---
+
+fn rotte_autonomia() -> Router<Stato> {
+    use self::autonomia as a;
+    Router::new()
+        .route("/compiti", post(a::crea))
+        .route("/compiti/{id}", get(a::leggi))
+        .route("/compiti/{id}/approva", post(a::approva))
+        .route("/compiti/{id}/ferma", post(a::ferma))
+        .route("/compiti/{id}/sblocca", post(a::sblocca))
+        .route("/memoria/importa", post(a::importa_memoria))
+        .route("/memoria/esporta", post(a::esporta_memoria))
+        .route("/memoria/cerca", post(a::cerca_memoria))
+        .route("/router", post(a::instrada))
+}
 
 // --- 2.H ---
 /// La scheda Computer: stato, accendi/spegni/ricrea, schermo (WebSocket) e terminale (ttyd).
